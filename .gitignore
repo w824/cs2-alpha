@@ -1,0 +1,28 @@
+# 环境变量与敏感凭证（仅保留 .env.example）
+.env
+.env.*
+!.env.example
+
+# Python 运行缓存、测试缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# 本地数据库、备份与运行日志
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.bak
+data/*.bak-*
+data/launcher_silent.log
+
+# 个人分析报告与非测试必需的大缓存/快照数据
+reports/archive/
+reports/latest_signal_report.md
+12.28_CS2自选行情与技术面分析.md
+data/csgo_api_meta_cache.json
+data/steamdt_1228_indicators.json
+data/steamdt_seed_youpin_bundle.json
