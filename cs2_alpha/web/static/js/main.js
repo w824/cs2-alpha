@@ -93,6 +93,12 @@ import {
   syncDesktopNotifyUi,
   toggleDesktopNotify,
 } from "./sse.js";
+import {
+  bindHoldingPnlEvents,
+  openHoldingPnlModal,
+  renderHoldingSidebarSummary,
+  syncHoldingPnlIfOpen,
+} from "./holding_pnl.js";
 
 export function syncHorizonButtons() {
   const wrap = $("horizon-switch");
@@ -238,6 +244,7 @@ export function renderPoolList() {
   state.pkSelectedIds = state.pkSelectedIds.filter((id) => validWatchIds.has(id));
   updatePkSelectionBar();
   syncWatchFilterPills();
+  renderHoldingSidebarSummary();
 
   document.querySelectorAll(".pool-tab").forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.pool === state.activePool);
@@ -523,6 +530,7 @@ async function _loadDashboardOnce(preferredItemId = null) {
     }
     state.selectedItemId = nextId;
     renderPoolList();
+    syncHoldingPnlIfOpen();
 
     if (nextId) {
       await selectItem(nextId);
@@ -751,6 +759,8 @@ function bindEvents() {
     if (state.currentDetail) {
       renderMainAndSubCharts(state.currentDetail);
     }
+    renderHoldingSidebarSummary();
+    syncHoldingPnlIfOpen();
     try {
       await apiFetch("/api/settings", { method: "POST", body: { color_scheme: next } });
     } catch (_err) {
@@ -937,6 +947,19 @@ function bindEvents() {
     })
   );
   $("btn-open-ledger")?.addEventListener("click", openLedgerModal);
+  $("btn-open-holding-pnl")?.addEventListener("click", openHoldingPnlModal);
+  $("holding-pnl-mini-bar")?.addEventListener("click", openHoldingPnlModal);
+  bindHoldingPnlEvents({
+    onRefresh: handleRefreshMarket,
+    onSelectItem: async (itemId) => {
+      if (state.activePool !== "holding") {
+        state.activePool = "holding";
+        syncWatchGroupFilterOptions();
+        renderPoolList();
+      }
+      await selectItem(itemId);
+    },
+  });
   $("btn-open-portfolio")?.addEventListener("click", openPortfolioModal);
   $("pf-btn-recalc")?.addEventListener("click", () => loadPortfolioData());
   $("pf-dim-switch")?.addEventListener("click", (ev) => {

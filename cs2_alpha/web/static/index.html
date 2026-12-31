@@ -54,6 +54,9 @@
         <button type="button" class="btn btn-secondary" id="btn-open-radar" title="查看跨平台折溢价、布林极窄收口与7日偏离异动榜单">
           <span>异动雷达</span>
         </button>
+        <button type="button" class="btn btn-secondary" id="btn-open-holding-pnl" title="查看持仓实时市场价、购入价、涨跌排行与30日迷你走势">
+          <span>持仓收益</span>
+        </button>
         <button type="button" class="btn btn-secondary" id="btn-open-portfolio" title="组合级资金管理、四维集中度风控与最优配置方案">
           <span>组合风控</span>
         </button>
@@ -158,6 +161,25 @@
             <button type="button" class="btn-tiny danger" id="btn-batch-delete" disabled>批量删除</button>
           </div>
         </div>
+
+        <!-- 持仓池实时收益迷你总览条（仅在持仓池显示，点击打开完整涨跌榜） -->
+        <button type="button" class="holding-pnl-mini-bar hidden" id="holding-pnl-mini-bar" title="点击打开持仓实时收益（涨跌榜）">
+          <div class="mini-hpnl-col">
+            <span class="mini-hpnl-lbl">市场价</span>
+            <strong class="mono mini-hpnl-val" id="mini-hpnl-market">--</strong>
+            <span class="mini-hpnl-sub" id="mini-hpnl-qty">--</span>
+          </div>
+          <div class="mini-hpnl-col mini-hpnl-mid">
+            <span class="mini-hpnl-lbl">涨跌</span>
+            <strong class="mono mini-hpnl-val" id="mini-hpnl-diff">--</strong>
+            <span class="mono mini-hpnl-sub" id="mini-hpnl-pct">--</span>
+          </div>
+          <div class="mini-hpnl-col">
+            <span class="mini-hpnl-lbl">购入价</span>
+            <strong class="mono mini-hpnl-val" id="mini-hpnl-cost">--</strong>
+            <span class="mini-hpnl-link">收益明细 ›</span>
+          </div>
+        </button>
 
         <div class="pool-list" id="pool-list">
           <div class="empty-state">正在加载量化信号数据...</div>
@@ -1166,6 +1188,86 @@
           <button type="button" class="btn btn-ghost" data-close="modal-add-lot">取消</button>
           <button type="button" class="btn btn-primary" id="btn-confirm-add-lot">确认追加批次</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 持仓实时收益（涨跌榜）弹窗 -->
+  <div class="modal-backdrop hidden" id="modal-holding-pnl">
+    <div class="modal modal-lg hpnl-modal">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3>持仓实时收益（涨跌榜）</h3>
+          <span class="hint-text">实时同步持仓池现价、总购入成本、30日走势与多批次 T+7 状态</span>
+        </div>
+        <button type="button" class="modal-close" data-close="modal-holding-pnl">&times;</button>
+      </div>
+      <div class="modal-body hpnl-body">
+        <div class="hpnl-summary-card" id="hpnl-summary-card">
+          <div class="hpnl-sum-col">
+            <span class="hpnl-sum-label">市场价</span>
+            <strong class="hpnl-sum-val mono" id="hpnl-total-market">--</strong>
+            <span class="hpnl-sum-sub" id="hpnl-total-qty">--</span>
+          </div>
+          <div class="hpnl-sum-col hpnl-sum-center">
+            <div class="hpnl-sum-label-row">
+              <span class="hpnl-sum-label">涨跌</span>
+              <span class="hpnl-mode-badge" id="hpnl-mode-badge">账面涨跌</span>
+            </div>
+            <strong class="hpnl-sum-val mono" id="hpnl-total-pnl">--</strong>
+            <span class="hpnl-sum-sub mono" id="hpnl-total-pnl-pct">--</span>
+          </div>
+          <div class="hpnl-sum-col">
+            <span class="hpnl-sum-label">购入价</span>
+            <strong class="hpnl-sum-val mono" id="hpnl-total-cost">--</strong>
+            <span class="hpnl-sum-sub" id="hpnl-lock-split">--</span>
+          </div>
+        </div>
+
+        <div class="hpnl-toolbar">
+          <div class="hpnl-search-wrap">
+            <input type="text" class="hpnl-search-input" id="hpnl-search-input" placeholder="请输入饰品关键词 / 分组 / 款式..." />
+          </div>
+          <div class="hpnl-tools-right">
+            <div class="segmented segmented-sm" id="hpnl-mode-switch" title="切换收益统计口径">
+              <button type="button" class="seg-btn active" data-mode="gross">账面涨跌</button>
+              <button type="button" class="seg-btn" data-mode="net">扣费净盈亏</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary is-active" id="hpnl-toggle-spark" title="显示或隐藏 30 日迷你走势图">走势</button>
+            <button type="button" class="btn btn-sm btn-secondary" id="hpnl-toggle-all-lots" title="展开或收起全部持仓批次明细">多批</button>
+            <button type="button" class="btn btn-sm btn-primary" id="hpnl-btn-refresh" title="增量刷新最新市场价">刷新</button>
+          </div>
+        </div>
+
+        <div class="hpnl-filter-pills" id="hpnl-filter-pills">
+          <button type="button" class="filter-pill active" data-hfilter="all">全部</button>
+          <button type="button" class="filter-pill" data-hfilter="up">盈利</button>
+          <button type="button" class="filter-pill" data-hfilter="down">亏损</button>
+          <button type="button" class="filter-pill" data-hfilter="unlocked">已解锁</button>
+          <button type="button" class="filter-pill" data-hfilter="locked">锁定中</button>
+        </div>
+
+        <div class="hpnl-table-header" id="hpnl-table-header">
+          <button type="button" class="hpnl-sort-btn hpnl-col-name" data-sort="name">
+            <span>饰品</span><span class="sort-arrow">⇅</span>
+          </button>
+          <button type="button" class="hpnl-sort-btn num-col" data-sort="cost">
+            <span>购入价</span><span class="sort-arrow">⇅</span>
+          </button>
+          <button type="button" class="hpnl-sort-btn num-col" data-sort="market">
+            <span>市场价</span><span class="sort-arrow">⇅</span>
+          </button>
+          <div class="hpnl-pnl-sort-group num-col">
+            <button type="button" class="hpnl-sort-btn is-active" data-sort="pnl">
+              <span>涨跌</span><span class="sort-arrow">↓</span>
+            </button>
+            <button type="button" class="hpnl-sort-pct-btn" data-sort="pnl_pct" title="按涨跌幅百分比排序">
+              <span>%</span><span class="sort-arrow">⇅</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hpnl-list" id="hpnl-list"></div>
       </div>
     </div>
   </div>

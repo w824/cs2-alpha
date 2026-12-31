@@ -13,6 +13,7 @@ from unittest import mock
 
 from starlette.testclient import TestClient
 
+from cs2_alpha.data.db import Database
 from cs2_alpha.server import STATIC_DIR, create_app
 
 _JS_FILES = (
@@ -23,6 +24,7 @@ _JS_FILES = (
     "charts.js",
     "pk_radar.js",
     "ledger.js",
+    "holding_pnl.js",
     "portfolio.js",
     "backtest.js",
     "modals.js",
@@ -193,6 +195,70 @@ class TestV3FrontendStatic(unittest.TestCase):
         self.assertIn("fee_cap_cny", modals_js)
         self.assertIn("t7_rule", modals_js)
         self.assertIn("initial_capital", modals_js)
+
+        # 6) 持仓实时收益（涨跌榜）模块、DOM ID 与 main.js 绑定契约
+        for dom_id in (
+            "btn-open-holding-pnl",
+            "holding-pnl-mini-bar",
+            "modal-holding-pnl",
+            "hpnl-summary-card",
+            "hpnl-list",
+        ):
+            self.assertIn(f'id="{dom_id}"', html_text, f"index.html 缺少持仓收益 DOM ID: {dom_id}")
+        self.assertIn("./holding_pnl.js", main_js)
+        self.assertIn("openHoldingPnlModal", main_js)
+        self.assertIn("renderHoldingSidebarSummary", main_js)
+
+    # 29. 持仓条目 /api/dashboard 携带轻量 30 日 sparkline_closes 走势字段（最多 30 点，零额外配额）
+    def test_dashboard_holdings_include_sparkline_closes(self) -> None:
+        db = Database(self.tmp_dir / "fe.db")
+        try:
+            mhn = "Desert Eagle | Light Rail (Factory New)"
+            db.upsert_watchlist_item(
+                pool="holding",
+                label_cn="沙漠之鹰 | 轻轨 (崭新出厂)",
+                market_hash_name=mhn,
+                cost_price=92.0,
+                quantity=2,
+                purchased_at=1760000000,
+            )
+            pts = [
+                {
+                    "timestamp": 1760000000 + i * 86400,
+                    "open": 90.0 + i * 0.3,
+                    "close": 90.0 + i * 0.35,
+                    "high": 91.0 + i * 0.35,
+                    "low": 89.5 + i * 0.3,
+                }
+                for i in range(40)
+            ]
+            db.save_kline(mhn, "YOUPIN", "day", pts)
+            db.save_price_snapshot(
+                mhn,
+                [
+                    {
+                        "platform": "YOUPIN",
+                        "sellPrice": 103.4,
+                        "sellCount": 320,
+                        "biddingPrice": 99.5,
+                        "biddingCount": 140,
+                    }
+                ],
+                captured_at=1760000000 + 40 * 86400,
+            )
+        finally:
+            db.close()
+
+        resp = self.client.get("/api/dashboard?pool=holding")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        holdings = data.get("holdings") or []
+        self.assertEqual(len(holdings), 1)
+        spark = holdings[0].get("sparkline_closes")
+        self.assertIsInstance(spark, list)
+        self.assertGreater(len(spark), 1)
+        self.assertLessEqual(len(spark), 30)
+        self.assertTrue(all(isinstance(x, (int, float)) and x > 0 for x in spark))
 
 
 if __name__ == "__main__":

@@ -602,6 +602,20 @@ def _analyze_item_core(
         "degraded_reason": "；".join(degraded_reasons) if degraded_reasons else None,
     }
 
+    # 3.5) 轻量 30 日收盘走势序列（供持仓实时收益榜迷你趋势图使用，零额外查询）
+    sparkline_closes: List[float] = []
+    for pt in calc_points[-30:]:
+        c_val = pt.get("close")
+        if c_val is not None:
+            try:
+                cf = float(c_val)
+                if math.isfinite(cf) and cf > 0:
+                    sparkline_closes.append(round(cf, 2))
+            except (TypeError, ValueError):
+                pass
+    if not sparkline_closes and current_price is not None and float(current_price) > 0:
+        sparkline_closes = [round(float(current_price), 2)]
+
     # 4) 空 K 线 / 缺失现价安全降级路径
     if len(calc_points) < 2 or current_price is None:
         empty_levels = {
@@ -736,6 +750,7 @@ def _analyze_item_core(
             },
             "skin_meta": resolved_skin_meta,
             "platform_links": platform_links,
+            "sparkline_closes": sparkline_closes,
             "_calc_meta": {"above_ma20": False, "bull_ma": False, "overbought": False},
         }
         if holding_info is not None:
@@ -1038,6 +1053,7 @@ def _analyze_item_core(
         "changepoints": changepoints,
         "skin_meta": resolved_skin_meta,
         "platform_links": platform_links,
+        "sparkline_closes": sparkline_closes,
         "indicators_summary": {
             "ma": ma_base.get("latest") or {},
             "ma_alignment": ma_base.get("alignment"),

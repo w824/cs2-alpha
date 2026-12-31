@@ -20,7 +20,7 @@
 - **多提供方 AI 深度研判与盘外情报核验 (`ai_analyst`)**：
   - 支持 **DeepSeek**、**通义千问 (DashScope)**、**硅基流动 (SiliconFlow)**、**Google Gemini**、**OpenAI**、**本地 Ollama（免 Key）**、**Antigravity CLI（免 Key）** 及自定义 OpenAI 兼容接口；
   - 无 API Key 时自动回退至离线规则深度研判引擎，并支持一键复制结构化 Prompt 给外部 AI，或填入盘外消息与盘口数据交叉核验。
-- **T+7 持仓台账与组合风控**：按美国太平洋午夜（PST/PDT）精确计算 T+7 解锁时间，支持多批次（Lots）折叠/展开明细、FIFO/均价平仓复盘、Half-Kelly 动态仓位计算与状态机指令一键展开。
+- **T+7 持仓台账与实时收益涨跌榜**：按美国太平洋午夜（PST/PDT）精确计算 T+7 解锁时间，支持多批次（Lots）折叠/展开明细、FIFO/均价平仓复盘、Half-Kelly 动态仓位计算、状态机指令一键展开，以及**持仓实时收益（涨跌榜）**弹窗（支持账面/扣费双口径、30 日迷你走势与多批次汇总）。
 - **Walk-Forward 样本外回测**：支持周期模板、ATR 动态止盈止损、双边点差（`spread_pct`）与单边滑点（`slippage_pct`）真实成交摩擦建模。
 - **本地安全防线与多渠道提醒**：仅监听本机回环地址，内置 `LocalOriginGuardMiddleware` 拦截非本机写请求；支持飞书、企业微信、钉钉（含 HMAC-SHA256 加签）、Telegram 及通用 JSON Webhook 提醒，并支持脱敏备份与恢复。
 

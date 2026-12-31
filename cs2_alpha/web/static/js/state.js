@@ -81,6 +81,7 @@ export const MODAL_IDS = [
   "modal-close-trade",
   "modal-add-lot",
   "modal-ledger",
+  "modal-holding-pnl",
   "modal-portfolio",
   "modal-backtest",
   "modal-events",
@@ -183,6 +184,15 @@ export const state = {
   backtestResult: null,
   sseStatus: "connecting", // connecting | live | polling | offline
   lastWriteVersion: null,
+  holdingPnl: {
+    mode: "gross",
+    search: "",
+    filter: "all",
+    sortKey: "pnl",
+    sortDir: "desc",
+    showSparkline: true,
+    expandedIds: [],
+  },
   charts: {
     spark: null,
     main: null,
