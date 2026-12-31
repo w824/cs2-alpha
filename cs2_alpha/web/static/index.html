@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CS2 Alpha · 饰品量化投研与 T+7 信号终端 V2.0</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4.4" />
+  <link rel="stylesheet" href="/static/styles.css?v=4.5" />
   <script src="/static/vendor/echarts.min.js"></script>
 </head>
 <body>
@@ -16,6 +16,7 @@
           <span class="brand-dot"></span>
           <span class="brand-name">CS2 ALPHA</span>
           <span class="brand-sub">量化投研终端 V2.0</span>
+          <span class="brand-watermark" id="brand-watermark" title="CS2 Alpha · KunJun · 造物">KunJun · 造物</span>
           <button type="button" class="sse-status-pill" id="sse-status-pill" title="实时推送通道状态（点击重连）">连接中...</button>
           <button type="button" class="quota-badge-pill mono" id="quota-badge-pill" title="今日 SteamDT 配额消耗（点击打开设置面板查看详情）">配额 --/--</button>
         </div>
@@ -245,26 +246,32 @@
             <div class="hb-item"><span>扣费净浮盈</span><strong class="mono" id="hb-pnl">--</strong></div>
             <div class="hb-item"><span>T+7 锁定状态</span><strong class="mono" id="hb-lock">--</strong></div>
             <div class="hb-item"><span>建议卖出方案</span><strong class="mono" id="hb-sell-plan">--</strong></div>
-            <div class="hb-item hb-advice"><span>状态机指令</span><strong id="hb-advice">--</strong></div>
+            <div class="hb-item hb-advice">
+              <span>状态机指令</span>
+              <strong id="hb-advice" title="点击展开/收起完整状态机指令">--</strong>
+              <button type="button" class="hb-advice-toggle hidden" id="btn-hb-advice-toggle">展开</button>
+            </div>
           </div>
           <div class="hero-lots-wrap hidden" id="hero-lots-wrap">
-            <div class="subchart-title" style="margin-bottom:4px;">分批持仓与独立 T+7 解锁明细</div>
-            <div class="table-wrap">
-              <table class="market-table">
-                <thead>
-                  <tr>
-                    <th>批次</th>
-                    <th>成本价</th>
-                    <th>剩余/初始</th>
-                    <th>买入时间</th>
-                    <th>T+7 状态</th>
-                    <th>扣费净浮盈</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody id="hero-lots-tbody"></tbody>
-              </table>
-            </div>
+            <details class="hero-lots-details" id="hero-lots-details">
+              <summary class="hero-lots-summary" id="hero-lots-summary">分批持仓与独立 T+7 解锁明细（点击展开）</summary>
+              <div class="table-wrap">
+                <table class="market-table">
+                  <thead>
+                    <tr>
+                      <th>批次</th>
+                      <th>成本价</th>
+                      <th>剩余/初始</th>
+                      <th>买入时间</th>
+                      <th>T+7 状态</th>
+                      <th>扣费净浮盈</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hero-lots-tbody"></tbody>
+                </table>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -378,6 +385,28 @@
               <div class="dim-bar-track"><div class="dim-bar-fill" id="dim-bar-rr"></div></div>
             </div>
           </div>
+        </div>
+        <div class="intel-card chip-game-card" id="chip-game-card">
+          <div class="card-header">
+            <h2>庄家 × 散户筹码博弈</h2>
+            <span class="chip-badge hidden" id="chip-card-badge">--</span>
+          </div>
+          <div class="chip-metrics-grid" id="chip-card-metrics">
+            <div class="chip-metric-box">
+              <span class="chip-m-label">庄家出货可行性</span>
+              <strong class="mono" id="chip-m-exit">--</strong>
+            </div>
+            <div class="chip-metric-box">
+              <span class="chip-m-label">自然承接状态</span>
+              <strong id="chip-m-abs">--</strong>
+            </div>
+            <div class="chip-metric-box">
+              <span class="chip-m-label">波段涨幅 / 1年分位</span>
+              <strong class="mono" id="chip-m-pos">--</strong>
+            </div>
+          </div>
+          <div class="chip-verdict-line" id="chip-card-verdict">请选择左侧饰品查看筹码博弈诊断</div>
+          <ul class="chip-evidence-list" id="chip-card-evidence"></ul>
         </div>
         <div class="intel-card">
           <div class="card-header">
@@ -1334,6 +1363,9 @@
   <!-- 全局 Toast 通知 -->
   <div class="toast-container" id="toast-container"></div>
 
-  <script type="module" src="/static/app.js?v=4.4"></script>
+  <!-- 终端页面水印 -->
+  <div class="terminal-watermark" aria-hidden="true">CS2 ALPHA · KunJun · 造物</div>
+
+  <script type="module" src="/static/app.js?v=4.5"></script>
 </body>
 </html>

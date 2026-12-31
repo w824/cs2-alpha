@@ -4,8 +4,9 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 TZ_CN = timezone(timedelta(hours=8))
-RAW_PATH = Path(r"g:\CS2 市场\data\steamdt_1228_raw.json")
-OUT_PATH = Path(r"g:\CS2 市场\data\steamdt_1228_indicators.json")
+BASE_DIR = Path(__file__).resolve().parents[1]
+RAW_PATH = BASE_DIR / "data" / "steamdt_1228_raw.json"
+OUT_PATH = BASE_DIR / "data" / "steamdt_1228_indicators.json"
 
 
 def ts_to_str(ts: int) -> str:

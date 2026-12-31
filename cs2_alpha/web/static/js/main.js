@@ -1179,17 +1179,36 @@ function bindEvents() {
     }
   });
 
-  window.addEventListener("resize", () => {
-    Object.values(state.charts).forEach((ch) => {
-      if (ch && typeof ch.resize === "function") {
-        try {
-          ch.resize();
-        } catch (_err) {
-          // 忽略不可见图表容器尺寸计算异常
+  const resizeAllCharts = () => {
+    window.requestAnimationFrame(() => {
+      Object.values(state.charts).forEach((ch) => {
+        if (ch && typeof ch.resize === "function") {
+          try {
+            ch.resize();
+          } catch (_err) {
+            // 忽略不可见图表容器尺寸计算异常
+          }
         }
-      }
+      });
     });
-  });
+  };
+
+  const toggleAdviceExpanded = () => {
+    const adviceEl = $("hb-advice");
+    const toggleBtn = $("btn-hb-advice-toggle");
+    if (!adviceEl) return;
+    const expanded = adviceEl.classList.toggle("is-expanded");
+    if (toggleBtn) {
+      toggleBtn.textContent = expanded ? "收起" : "展开";
+    }
+    resizeAllCharts();
+  };
+
+  $("hb-advice")?.addEventListener("click", toggleAdviceExpanded);
+  $("btn-hb-advice-toggle")?.addEventListener("click", toggleAdviceExpanded);
+  $("hero-lots-details")?.addEventListener("toggle", resizeAllCharts);
+
+  window.addEventListener("resize", resizeAllCharts);
 }
 
 export function initApp() {

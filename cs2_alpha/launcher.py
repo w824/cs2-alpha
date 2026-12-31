@@ -605,7 +605,7 @@ def run_launcher(
     url = f"http://{host}:{chosen_port}"
 
     print("=" * 60)
-    print("  CS2 Alpha · 饰品量化投研与 T+7 信号终端")
+    print("  CS2 Alpha · 饰品量化投研与 T+7 信号终端（KunJun · 造物）")
     if chosen_port != int(eff_port):
         print(f"  [提示] 默认端口 {eff_port} 已被其他程序占用，已自动切换至 {chosen_port}")
     print(f"  [地址] {url}")

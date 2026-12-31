@@ -590,7 +590,14 @@ class TestV6ChipBehavior(unittest.TestCase):
 
         # 4) 前端静态契约
         html_text = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        for dom_id in ("hero-chip-badge", "supply-demand-dynamics", "ai-external-intel"):
+        for dom_id in (
+            "hero-chip-badge",
+            "chip-game-card",
+            "chip-card-badge",
+            "chip-card-evidence",
+            "supply-demand-dynamics",
+            "ai-external-intel",
+        ):
             self.assertIn(f'id="{dom_id}"', html_text)
 
 

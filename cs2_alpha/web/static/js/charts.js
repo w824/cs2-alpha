@@ -325,6 +325,12 @@ export function renderItemHero(detail) {
   }
 
   const hb = $("hero-holding-banner");
+  const adviceEl = $("hb-advice");
+  const adviceToggleBtn = $("btn-hb-advice-toggle");
+  const curItemKey = String(detail.id || "");
+  const itemChanged = hb ? hb.dataset.itemId !== curItemKey : true;
+  if (hb) hb.dataset.itemId = curItemKey;
+
   if (detail.pool === "holding" && detail.holding) {
     const h = detail.holding;
     hb.classList.remove("hidden");
@@ -352,13 +358,49 @@ export function renderItemHero(detail) {
           : h.sell_plan_summary || "持有观察 (0 件)";
       sellPlanEl.className = `mono ${sq > 0 ? (h.holding_state === "stop_triggered" ? "down" : "up") : ""}`;
     }
-    $("hb-advice").textContent = h.holding_advice || h.holding_action_label || "--";
+    const adviceText = h.holding_advice || h.holding_action_label || "--";
+    if (adviceEl) {
+      adviceEl.textContent = adviceText;
+      adviceEl.title = adviceText && adviceText !== "--" ? `${adviceText}\n（点击展开/收起）` : "";
+      if (itemChanged) {
+        adviceEl.classList.remove("is-expanded");
+      }
+    }
+    if (adviceToggleBtn) {
+      const isLongAdvice = adviceText.length > 68;
+      adviceToggleBtn.classList.toggle("hidden", !isLongAdvice);
+      const expandedNow = Boolean(adviceEl && adviceEl.classList.contains("is-expanded"));
+      adviceToggleBtn.textContent = expandedNow ? "收起" : "展开";
+    }
+
     const lotsWrap = $("hero-lots-wrap");
+    const lotsDetails = $("hero-lots-details");
+    const lotsSummary = $("hero-lots-summary");
     const lotsTbody = $("hero-lots-tbody");
     const lots = Array.isArray(h.lots) ? h.lots : [];
     if (lotsWrap && lotsTbody) {
       if (lots.length > 0) {
         lotsWrap.classList.remove("hidden");
+        let unlockedQty = h.unlocked_qty;
+        let lockedQty = h.locked_qty;
+        if (unlockedQty === undefined || unlockedQty === null || lockedQty === undefined || lockedQty === null) {
+          unlockedQty = 0;
+          lockedQty = 0;
+          lots.forEach((lt) => {
+            const rq = Number(lt.remaining_qty ?? lt.quantity ?? 0);
+            if (lt.is_locked) {
+              lockedQty += rq;
+            } else {
+              unlockedQty += rq;
+            }
+          });
+        }
+        if (lotsSummary) {
+          lotsSummary.textContent = `分批持仓与独立 T+7 解锁明细（共 ${lots.length} 批 · 已解锁 ${unlockedQty} / 锁定 ${lockedQty} 件 · 点击展开）`;
+        }
+        if (lotsDetails && itemChanged) {
+          lotsDetails.open = false;
+        }
         lotsTbody.innerHTML = lots
           .map((lt, idx) => {
             const pnlCls = Number(lt.net_pnl_total || 0) >= 0 ? "up" : "down";
@@ -381,10 +423,21 @@ export function renderItemHero(detail) {
           .join("");
       } else {
         lotsWrap.classList.add("hidden");
+        if (lotsDetails) lotsDetails.open = false;
       }
     }
   } else {
     hb.classList.add("hidden");
+    if (adviceEl) {
+      adviceEl.classList.remove("is-expanded");
+      adviceEl.title = "";
+    }
+    if (adviceToggleBtn) {
+      adviceToggleBtn.classList.add("hidden");
+      adviceToggleBtn.textContent = "展开";
+    }
+    const lotsDetails = $("hero-lots-details");
+    if (lotsDetails) lotsDetails.open = false;
     $("hero-lots-wrap")?.classList.add("hidden");
   }
 
@@ -1429,7 +1482,48 @@ export function renderSupplyDemandPanel(data) {
   safeResizeChart("supply");
 }
 
+export function renderChipBehaviorCard(detail) {
+  const badgeEl = $("chip-card-badge");
+  const exitEl = $("chip-m-exit");
+  const absEl = $("chip-m-abs");
+  const posEl = $("chip-m-pos");
+  const verdictEl = $("chip-card-verdict");
+  const evListEl = $("chip-card-evidence");
+  if (!badgeEl || !exitEl || !absEl || !posEl || !verdictEl || !evListEl) return;
+
+  const cb = detail && detail.chip_behavior ? detail.chip_behavior : null;
+  if (!cb || !cb.available) {
+    badgeEl.className = "chip-badge hidden";
+    badgeEl.textContent = "--";
+    exitEl.textContent = "--";
+    exitEl.className = "mono";
+    absEl.textContent = "--";
+    posEl.textContent = "--";
+    verdictEl.textContent = (cb && cb.one_line_verdict) || "日K或盘口样本不足，暂无法定性筹码博弈状态。";
+    evListEl.innerHTML = "";
+    return;
+  }
+
+  badgeEl.textContent = `${cb.behavior_label || "--"} · ${cb.confidence ?? 0}%`;
+  badgeEl.className = `chip-badge chip-${cb.behavior_code || "accumulating"}`;
+
+  const exitLvl = cb.maker_exit_feasibility || "low";
+  exitEl.textContent = cb.maker_exit_label || "低";
+  exitEl.className = `mono chip-exit-${exitLvl}`;
+
+  absEl.textContent = cb.support_absorption_label || "--";
+  const anc = cb.historical_anchor || {};
+  const wg = anc.wave_gain_pct !== null && anc.wave_gain_pct !== undefined ? `+${fmtNum(anc.wave_gain_pct, 1)}%` : "--";
+  const p1y = anc.pos_1y_pct !== null && anc.pos_1y_pct !== undefined ? `${fmtNum(anc.pos_1y_pct, 0)}%` : "--";
+  posEl.textContent = `${wg} / ${p1y}`;
+
+  verdictEl.textContent = cb.one_line_verdict || "--";
+  const evs = Array.isArray(cb.evidence) ? cb.evidence : [];
+  evListEl.innerHTML = evs.map((line) => `<li>${escapeHtml(line)}</li>`).join("");
+}
+
 export function renderRightPanel(detail) {
+  renderChipBehaviorCard(detail);
   const factors = detail.factors || {};
   const finalScores = factors.final_scores || factors.raw_scores || {};
   $("qlib-composite-badge").textContent = `综合 ${fmtNum(factors.qlib_composite, 1)}`;
@@ -1650,6 +1744,15 @@ export function renderEmptyCenter() {
   ["dim-bar-market", "dim-bar-kline", "dim-bar-liq", "dim-bar-rr"].forEach((id) => {
     if ($(id)) $(id).style.width = "0%";
   });
+  if ($("chip-card-badge")) $("chip-card-badge").className = "chip-badge hidden";
+  if ($("chip-m-exit")) {
+    $("chip-m-exit").textContent = "--";
+    $("chip-m-exit").className = "mono";
+  }
+  if ($("chip-m-abs")) $("chip-m-abs").textContent = "--";
+  if ($("chip-m-pos")) $("chip-m-pos").textContent = "--";
+  if ($("chip-card-verdict")) $("chip-card-verdict").textContent = "请选择左侧饰品查看筹码博弈诊断";
+  if ($("chip-card-evidence")) $("chip-card-evidence").innerHTML = "";
 
   $("lvl-buy-zone").textContent = "--";
   $("lvl-breakout").textContent = "--";
@@ -1659,6 +1762,7 @@ export function renderEmptyCenter() {
   $("lvl-rr").textContent = "--";
 
   $("hero-holding-banner").classList.add("hidden");
+  if ($("hero-holding-banner")) $("hero-holding-banner").dataset.itemId = "";
   $("hb-cost").textContent = "--";
   $("hb-breakeven").textContent = "--";
   $("hb-pnl").textContent = "--";
@@ -1669,6 +1773,14 @@ export function renderEmptyCenter() {
     $("hb-sell-plan").className = "mono";
   }
   $("hb-advice").textContent = "--";
+  $("hb-advice").classList.remove("is-expanded");
+  $("hb-advice").title = "";
+  if ($("btn-hb-advice-toggle")) {
+    $("btn-hb-advice-toggle").classList.add("hidden");
+    $("btn-hb-advice-toggle").textContent = "展开";
+  }
+  if ($("hero-lots-details")) $("hero-lots-details").open = false;
+  $("hero-lots-wrap")?.classList.add("hidden");
 
   $("kpi-t7-prob").textContent = "Day+7净盈: --";
   $("kpi-t1-prob").textContent = "触T1: --";

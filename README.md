@@ -1,6 +1,6 @@
-# CS2 Alpha — CS2 饰品量化投研与 T+7 信号终端
+# CS2 Alpha — CS2 饰品量化投研与 T+7 信号终端（KunJun · 造物）
 
-基于 **SteamDT** 行情接口与本地量化引擎构建的 CS2 饰品投研与本地可视化看板工具（当前版本 `v4.0.0`），内置 **Steam 太平洋午夜 T+7 锁仓冷却建模**、多平台盘口清洗、四维打分与 CRO 风控否决、14 天概率锥与 Walk-Forward 样本外回测、多批次持仓台账与 Webhook 到价提醒。
+基于 **SteamDT** 行情接口与本地量化引擎构建的 CS2 饰品投研与本地可视化看板工具（当前核心引擎 `v4.0.0`，已集成 V5/V6 筹码博弈、防接飞刀风控与 AI 深度研判能力），内置 **Steam 太平洋午夜 T+7 锁仓冷却建模**、多平台盘口清洗、四维打分与 CRO 风控否决、14 天概率锥及 Walk-Forward 样本外回测。
 
 > **免责声明**：本项目仅用于量化研究与行情数据可视化参考，**不构成任何投资或买卖建议**。CS2 饰品市场受 Valve 版本更新、流动性深度、平台手续费与 T+7 交易冷却限制影响较大，请独立判断并自担风险。
 
@@ -10,13 +10,19 @@
 
 - **多平台行情与盘口清洗**：支持导入 SteamDT 实盘快照与日 K，自动隔离异常脏数据（如求购价高于在售价的异常报价），支持 `prices` / `incremental` / `full` 三级省流刷新。
 - **中文俗称精准解析**：内置 `data/cs2_nicknames.json` 俗称词库与磨损/款式识别，支持普通版、暗金（StatTrak™）、纪念品（Souvenir）及多普勒等特殊款式隔离定盘，多候选时严格提示确认而不盲猜。
-- **量化打分与风控核 (`scoring_core`)**：
+- **量化打分与多维防陷阱风控 (`scoring_core`)**：
   - 大盘环境五态评估 + 观察池技术广度联动
   - 四维打分（大盘 / K 线结构 / 盘口深度 / 盈亏比）与 `short` / `swing` / `mid` 三档周期切换
-  - CRO 五规则一票否决与自适应止盈止损点位
-- **T+7 持仓台账与组合风控**：按美国太平洋午夜（PST/PDT）精确计算 T+7 解锁时间，支持多批次（Lots）录入与 FIFO/均价平仓复盘、Half-Kelly 动态仓位计算。
-- **Walk-Forward 样本外回测**：支持周期模板、ATR 动态止盈止损、双边点差（`spread_pct`）与单边滑点（`slippage_pct`）真实摩擦成本建模。
-- **本地安全防线与多渠道提醒**：仅监听本机回环地址，内置 `LocalOriginGuardMiddleware` 拦截非本机写请求；支持飞书、企业微信、钉钉、Telegram 及通用 JSON Webhook 提醒，并支持脱敏备份与恢复。
+  - **多维防接飞刀与假低吸陷阱拦截 (`detect_entry_traps`)**：识别急跌大阴线、连阴阴跌、高位长上影派发、放量抛压买单撤退等陷阱特征，配合 CRO 五规则一票否决与自适应止盈止损点位。
+- **庄家 × 散户筹码博弈定性 (`chip_behavior`)**：
+  - 零额外配额基于 OHLC、变点台阶轮次、1 年历史分位、多窗口（6h / 24h / 7d）跨平台在售/求购动态变化及同组涨跌共振，评估庄家出货可行性与自然承接状态；
+  - 精准区分 6 类盘面行为：**吸筹筑底**、**台阶拉升**、**良性回调·洗盘有承接**、**散户砸盘·待测承接**、**疑似庄家派发/跑路**、**阴跌无承接**，在终端右侧独立卡片展示并参与 CRO 差异化风控裁决。
+- **多提供方 AI 深度研判与盘外情报核验 (`ai_analyst`)**：
+  - 支持 **DeepSeek**、**通义千问 (DashScope)**、**硅基流动 (SiliconFlow)**、**Google Gemini**、**OpenAI**、**本地 Ollama（免 Key）**、**Antigravity CLI（免 Key）** 及自定义 OpenAI 兼容接口；
+  - 无 API Key 时自动回退至离线规则深度研判引擎，并支持一键复制结构化 Prompt 给外部 AI，或填入盘外消息与盘口数据交叉核验。
+- **T+7 持仓台账与组合风控**：按美国太平洋午夜（PST/PDT）精确计算 T+7 解锁时间，支持多批次（Lots）折叠/展开明细、FIFO/均价平仓复盘、Half-Kelly 动态仓位计算与状态机指令一键展开。
+- **Walk-Forward 样本外回测**：支持周期模板、ATR 动态止盈止损、双边点差（`spread_pct`）与单边滑点（`slippage_pct`）真实成交摩擦建模。
+- **本地安全防线与多渠道提醒**：仅监听本机回环地址，内置 `LocalOriginGuardMiddleware` 拦截非本机写请求；支持飞书、企业微信、钉钉（含 HMAC-SHA256 加签）、Telegram 及通用 JSON Webhook 提醒，并支持脱敏备份与恢复。
 
 ---
 
@@ -24,7 +30,9 @@
 
 - **Python**：建议 `3.10+`（已实测 `Python 3.12.10`）
 - **操作系统**：**Windows 10/11**（完整支持 `.bat` 一键启动、独立桌面窗口与系统托盘）；Linux / macOS 可运行核心 Web 看板与 CLI（不支持 `.bat` 与 Windows 托盘/快捷方式）
-- **API 凭证**：如需拉取实时行情，需自备 [SteamDT](https://www.steamdt.com/my/setting) 的 `STEAMDT_API_KEY`（未配置时可使用内置基线种子数据体验本地看板）
+- **API 凭证**：
+  - 行情刷新需自备 [SteamDT](https://www.steamdt.com/my/setting) 的 `STEAMDT_API_KEY`（未配置时可使用内置 `steamdt_1228_raw.json` 基线演示数据体验看板）
+  - AI 深度研判可选填写 `AI_API_KEY`，或直接使用本地 Ollama / 离线规则引擎
 
 ---
 
@@ -80,9 +88,12 @@ CS2_ALPHA_PORT=8765
 
 # 可选：到价/解锁提醒 Webhook（支持飞书/企业微信/钉钉/Telegram/通用 JSON POST）
 WEBHOOK_URL=
+
+# 可选：AI 深度研判大模型 API Key（DeepSeek/通义千问/SiliconFlow/Gemini/OpenAI 等；本地 Ollama 或离线引擎无需填写）
+AI_API_KEY=
 ```
 
-> 也可以先不填 `STEAMDT_API_KEY` 直接启动看板，之后在网页右上角「系统设置」弹窗中填写并保存（仅保存至本地 `.env`，接口与前端均不回显明文密钥）。
+> 也可以先不填 `STEAMDT_API_KEY` 或 `AI_API_KEY` 直接启动看板，之后在网页右上角「设置」弹窗中填写并保存（仅保存至本地 `.env`，接口与前端均不回显明文密钥）。
 
 ### 3. 启动本地 Web 看板
 
@@ -102,6 +113,30 @@ WEBHOOK_URL=
 > python -m cs2_alpha.cli sync-meta
 > ```
 > 若需代理访问外网元数据源，可追加 `--proxy http://127.0.0.1:7897`。
+
+---
+
+## AI 一键部署提示词
+
+将下面整段提示词直接复制给任意 AI 编程助手（如 Antigravity、Cursor、Claude Code、Codex 等），即可自动完成克隆、建虚拟环境、装依赖、初始化配置、跑通测试并拉起本地看板：
+
+````text
+请帮我在当前电脑一键部署并启动开源项目 CS2 Alpha，严格按以下步骤执行：
+1. 检查本机 Python（要求 3.10+，Windows 下优先用 py -3）与 Git 是否就绪；在目标目录克隆仓库：
+   git clone https://github.com/w824/cs2-alpha.git
+   并进入 cs2-alpha 目录。
+2. 创建并激活独立虚拟环境 .venv，使用虚拟环境内的 python 安装运行时与测试依赖：
+   pip install -r requirements.txt
+   pip install -r requirements-dev.txt
+3. 若项目根目录尚未存在 .env，则从 .env.example 复制生成 .env（保持 STEAMDT_API_KEY、WEBHOOK_URL、AI_API_KEY 留空即可先体验，如我后续提供再帮我写入，绝不在输出中回显任何明文密钥）。
+4. 运行一次离线/在线元数据初始化与单元测试验证环境可用性：
+   - 先执行 `python -m unittest discover -s tests` 确认全部测试通过；
+   - 再尝试执行 `python -m cs2_alpha.cli sync-meta` 同步饰品图片与收藏品分类元数据（若网络受限提示失败可继续下一步）。
+5. 使用虚拟环境启动本地看板服务并自动打开浏览器：
+   python -m cs2_alpha.cli serve --open
+   （默认监听 http://127.0.0.1:8765，若端口被占用可自动避让或改用 --port 指定端口）。
+6. 完成后向我汇报：项目安装路径、测试通过情况、本地看板访问地址，以及如何在网页右上角「设置」中填入 STEAMDT_API_KEY 和 AI_API_KEY。
+````
 
 ---
 
@@ -154,6 +189,7 @@ python -m unittest discover -s tests
 ```text
 cs2-alpha/
 ├── cs2_alpha/                  # 核心源码包
+│   ├── ai_analyst.py           # 多提供方 AI 深度研判与离线规则引擎
 │   ├── cli.py                  # 命令行入口（分析、导入、刷新、回测等子命令）
 │   ├── launcher.py             # 智能启动器（端口检测、热更新重启、独立窗口）
 │   ├── server.py               # Starlette Web 服务、SSE 推送与本地安全中间件
@@ -161,13 +197,20 @@ cs2-alpha/
 │   ├── alerts.py               # 提醒引擎与多渠道 Webhook（含 SSRF 防护）
 │   ├── tray.py                 # Windows 系统托盘入口
 │   ├── data/                   # SQLite 仓储层、SteamDT 客户端、俗称解析器与元数据
-│   ├── strategy/               # 量化打分核、CRO 风控、T+7 状态机、概率锥与回测
+│   ├── strategy/               # 量化打分核、筹码博弈、CRO 风控、T+7 状态机与回测
 │   └── web/                    # REST 路由与前端静态页面（内置 ECharts，离线可用）
 ├── data/                       # 静态词库与基线种子数据（运行期 DB/日志已忽略）
 ├── scripts/                    # 辅助迁移与种子校验脚本
-├── tests/                      # 单元测试套件（14 个测试模块）
+├── tests/                      # 单元测试套件（16 个测试模块）
 ├── .env.example                # 环境变量配置模板
 ├── CHANGELOG.md                # v4.0.0 重构与版本更新日志
+├── LICENSE                     # MIT 开源协议
 ├── requirements.txt            # 运行时依赖
 └── requirements-dev.txt        # 开发与测试依赖
 ```
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
