@@ -476,3 +476,80 @@ class OpsRepoMixin:
                 return True
             return False
 
+    def save_ai_review(
+        self,
+        *,
+        item_id: int,
+        market_hash_name: str,
+        provider: str,
+        model: str,
+        mode: str,
+        verdict_tag: str,
+        action_bias: str,
+        confidence: int,
+        result_obj: Dict[str, Any],
+        prompt_text: str = "",
+        created_at: Optional[int] = None,
+    ) -> int:
+        now = int(created_at if created_at is not None else time.time())
+        payload_json = json.dumps(result_obj, ensure_ascii=False)
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO ai_reviews(
+                    item_id, market_hash_name, provider, model, mode,
+                    verdict_tag, action_bias, confidence, result_json, prompt_text, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(item_id),
+                    str(market_hash_name or ""),
+                    str(provider or ""),
+                    str(model or ""),
+                    str(mode or "llm"),
+                    str(verdict_tag or ""),
+                    str(action_bias or "wait"),
+                    int(max(0, min(100, int(confidence)))),
+                    payload_json,
+                    str(prompt_text or ""),
+                    now,
+                ),
+            )
+            self._bump_write_version(conn)
+            return int(cur.lastrowid)
+
+    def get_latest_ai_review(self, item_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM ai_reviews
+                WHERE item_id = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """,
+                (int(item_id),),
+            ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            parsed = json.loads(str(d.get("result_json") or "{}"))
+        except Exception:
+            parsed = {}
+        if not isinstance(parsed, dict):
+            parsed = {}
+        return {
+            "id": int(d["id"]),
+            "item_id": int(d["item_id"]),
+            "market_hash_name": str(d.get("market_hash_name") or ""),
+            "provider": str(d.get("provider") or ""),
+            "model": str(d.get("model") or ""),
+            "mode": str(d.get("mode") or "llm"),
+            "verdict_tag": str(d.get("verdict_tag") or ""),
+            "action_bias": str(d.get("action_bias") or "wait"),
+            "confidence": int(d.get("confidence") or 50),
+            "created_at": int(d.get("created_at") or 0),
+            "prompt_text": str(d.get("prompt_text") or ""),
+            "review": parsed,
+        }
+

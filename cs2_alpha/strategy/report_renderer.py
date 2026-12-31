@@ -137,7 +137,13 @@ def render_signal_report_md(analysis: Dict[str, Any]) -> str:
             buy_rng = f"{lv['buy_low']:.2f}~{lv['buy_high']:.2f}" if lv.get("buy_low") and lv.get("buy_high") else "-"
             dist_val = it.get("dist_to_buy_high_pct")
             dist_s = f"{float(dist_val):+.2f}%" if dist_val is not None else "-"
-            action_s = str(it.get("action_status") or "-")
+            cb = it.get("chip_behavior") or {}
+            cb_tag = (
+                f" [{cb.get('behavior_label')}/出货:{cb.get('maker_exit_label') or '-'}]"
+                if cb.get("available") and cb.get("behavior_label")
+                else ""
+            )
+            action_s = f"{str(it.get('action_status') or '-')}{cb_tag}"
             bt = f"{lv['breakout_trigger']:.2f}" if lv.get("breakout_trigger") else "-"
             t1_s = f"{lv['t1_price']:.2f}({lv['t1_net_pct']:+.1f}%)" if lv.get("t1_price") and lv.get("t1_net_pct") is not None else "-"
             t2_s = f"{lv['t2_price']:.2f}({lv['t2_net_pct']:+.1f}%)" if lv.get("t2_price") and lv.get("t2_net_pct") is not None else "-"
@@ -210,6 +216,17 @@ def render_signal_report_md(analysis: Dict[str, Any]) -> str:
         else:
             lines.append("- **结构变点阶段**：日K样本不足（<20日），暂未识别结构变点")
 
+        cb_info = it.get("chip_behavior") or {}
+        if cb_info.get("available"):
+            anc = cb_info.get("historical_anchor") or {}
+            lines.append(
+                f"- **筹码博弈定性**：**{cb_info.get('behavior_label', '-')}**"
+                f"（庄家出货可行性 `{cb_info.get('maker_exit_label', '-')}` ｜ "
+                f"自然承接 `{cb_info.get('support_absorption_label', '-')}` ｜ "
+                f"波段涨幅 `+{_num_or(anc.get('wave_gain_pct'), 0.0):.1f}%` ｜ "
+                f"1年分位 `{_num_or(anc.get('pos_1y_pct'), 0.0):.0f}%`）— {cb_info.get('one_line_verdict', '')}"
+            )
+
         if lv.get("stop_loss") is not None:
             rr_entry_s = f"{lv['net_rr_ratio']:.2f}" if lv.get("net_rr_ratio") is not None else "-"
             rr_spot_s = f"{lv['spot_net_rr_ratio']:.2f}" if lv.get("spot_net_rr_ratio") is not None else "-"
@@ -263,6 +280,9 @@ def render_signal_report_md(analysis: Dict[str, Any]) -> str:
             keep_qty = int(h.get("suggested_keep_qty") or 0)
             if sell_qty > 0:
                 action_txt = f"{action_txt} (卖{sell_qty}/留{keep_qty})"
+            h_cb = it.get("chip_behavior") or {}
+            if h_cb.get("available") and h_cb.get("behavior_label"):
+                action_txt = f"{action_txt} [{h_cb['behavior_label']}]"
             lines.append(
                 f"| {_md_cell(it.get('label_cn') or it.get('market_hash_name'))} | {_md_cell(h.get('quantity', 1))} | {_md_cell(cost_s)} | {_md_cell(be_s)} | {_md_cell(cp_s)} | {_md_cell(pnl_s)} | "
                 f"{_md_cell(h.get('lock_status_text', '-'))} | {_md_cell(lvl_s)} | **{_md_cell(action_txt)}** |"

@@ -183,6 +183,7 @@ def build_dashboard_routes(ctx: Any) -> List[Route]:
 
             style = str(item.get("special_style") or "").strip()
             raw_snaps = db.get_price_snapshots(item["market_hash_name"], limit=limit, special_style=style)
+            dynamics = db.get_snapshot_dynamics(item["market_hash_name"], special_style=style)
             snapshots: List[Dict[str, Any]] = []
             for s in raw_snaps:
                 yp_sell = s.get("youpin_sell")
@@ -218,6 +219,7 @@ def build_dashboard_routes(ctx: Any) -> List[Route]:
                 "count": count,
                 "has_trend": count >= 2,
                 "hint": hint,
+                "dynamics": dynamics,
                 "snapshots": snapshots,
             }
 

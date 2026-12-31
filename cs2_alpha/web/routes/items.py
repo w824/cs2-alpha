@@ -11,9 +11,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from cs2_alpha.ai_analyst import get_ai_api_key, run_item_ai_review, sanitize_ai_text
 from cs2_alpha.data.resolver import ItemResolver
 from cs2_alpha.data.steamdt_client import SteamDTAuthError, SteamDTQuotaError
-from cs2_alpha.strategy.signal_engine import analyze_market_snapshot, sync_and_archive_signal_report
+from cs2_alpha.strategy.signal_engine import (
+    analyze_market_snapshot,
+    analyze_single_item,
+    normalize_horizon,
+    sync_and_archive_signal_report,
+)
 from cs2_alpha.web.routes._helpers import (
     _json_error,
     _parse_float,
@@ -460,11 +466,93 @@ def build_items_routes(ctx: Any) -> List[Route]:
             return _json_error(status_code, str(res_payload))
         return JSONResponse(res_payload)
 
+    async def get_item_ai_review(request: Request) -> JSONResponse:
+        """获取指定饰品最近一次持久化的 AI 深度研判结果。"""
+        raw_id = request.path_params.get("item_id")
+        item_id, err = _parse_int(raw_id, "item_id")
+        if err or item_id is None or item_id <= 0:
+            return _json_error(404, f"未找到 ID={raw_id} 的饰品条目。")
+
+        def _run() -> Optional[Dict[str, Any]]:
+            db, _client, _alerts = ctx.ensure_initialized()
+            if not db.get_watchlist_item(item_id):
+                return None
+            latest = db.get_latest_ai_review(item_id)
+            if latest is None:
+                return {"has_review": False, "item_id": item_id, "review": None}
+            return {"has_review": True, **latest}
+
+        payload = await asyncio.to_thread(_run)
+        if payload is None:
+            return _json_error(404, f"未找到 ID={item_id} 的饰品条目。")
+        return JSONResponse(payload)
+
+    async def post_item_ai_review(request: Request) -> JSONResponse:
+        """触发单品 AI 深度研判（支持 auto 实时大模型 / offline 本地规则深度研判，不消耗 SteamDT 配额）。"""
+        raw_id = request.path_params.get("item_id")
+        item_id, err = _parse_int(raw_id, "item_id")
+        if err or item_id is None or item_id <= 0:
+            return _json_error(404, f"未找到 ID={raw_id} 的饰品条目。")
+
+        body, err_resp = await _read_json_body(request, allow_empty=True)
+        if err_resp or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        raw_mode = str(body.get("mode") or "auto").strip().lower()
+        if raw_mode not in ("auto", "offline"):
+            return _json_error(400, f"不支持的研判模式 mode：{raw_mode}")
+
+        raw_horizon = body.get("horizon")
+        horizon_arg: Optional[str] = None
+        if raw_horizon is not None and str(raw_horizon).strip() != "":
+            h_str = str(raw_horizon).strip().lower()
+            if h_str not in ("short", "swing", "mid", "medium"):
+                return _json_error(400, f"不支持的评估周期 horizon：{h_str}")
+            horizon_arg = normalize_horizon(h_str)
+
+        raw_intel = body.get("external_intel")
+        external_intel = str(raw_intel or "").strip()[:300]
+
+        def _run() -> tuple[int, Any]:
+            db, client, _alerts = ctx.ensure_initialized()
+            settings = db.get_settings()
+            eff_horizon = horizon_arg or normalize_horizon(settings.get("horizon"))
+            detail = analyze_single_item(
+                db,
+                item_id,
+                horizon=eff_horizon,
+                granularity="day",
+                platform="YOUPIN",
+                include_sim_returns=False,
+            )
+            if detail is None:
+                return 404, f"未找到 ID={item_id} 的饰品条目。"
+            analysis = ctx.get_or_compute_analysis(horizon=eff_horizon)
+            res = run_item_ai_review(
+                db,
+                detail,
+                analysis,
+                env_path=client.env_path,
+                force_offline=(raw_mode == "offline"),
+                external_intel=external_intel,
+            )
+            ai_key = get_ai_api_key(client.env_path)
+            if res.get("error"):
+                res["error"] = _sanitize_secret_text(sanitize_ai_text(str(res["error"]), ai_key), client)
+            return 200, res
+
+        sc, payload = await asyncio.to_thread(_run)
+        if sc != 200:
+            return _json_error(sc, str(payload))
+        return JSONResponse(payload)
+
     return [
         Route("/api/items/resolve", endpoint=resolve_items, methods=["POST"]),
         Route("/api/items/import", endpoint=import_items, methods=["POST"]),
         Route("/api/items/batch-delete", endpoint=batch_delete_items, methods=["POST"]),
         Route("/api/items/batch-group", endpoint=batch_group_items, methods=["POST"]),
+        Route("/api/items/{item_id:int}/ai-review", endpoint=get_item_ai_review, methods=["GET"]),
+        Route("/api/items/{item_id:int}/ai-review", endpoint=post_item_ai_review, methods=["POST"]),
         Route("/api/items/{item_id:int}", endpoint=patch_item, methods=["PATCH"]),
         Route("/api/items/{item_id:int}", endpoint=delete_item, methods=["DELETE"]),
         Route("/api/refresh", endpoint=refresh_market, methods=["POST"]),

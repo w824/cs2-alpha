@@ -11,6 +11,7 @@ from urllib.parse import urlparse, urlunparse
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from cs2_alpha.ai_analyst import has_ai_api_key, masked_ai_api_key
 from cs2_alpha.alerts import mask_webhook_url
 from cs2_alpha.data.db import Database
 from cs2_alpha.data.steamdt_client import SteamDTClient
@@ -38,6 +39,9 @@ _DASHBOARD_SETTINGS_WHITELIST: Tuple[str, ...] = (
     "alert_sound_enabled",
     "auto_signal_alerts_enabled",
     "scheduler_digest_enabled",
+    "ai_provider",
+    "ai_base_url",
+    "ai_model",
 )
 
 
@@ -183,6 +187,11 @@ def _build_settings_response(db: Database, client: SteamDTClient) -> Dict[str, A
         "alert_sound_enabled": bool(settings.get("alert_sound_enabled", True)),
         "auto_signal_alerts_enabled": bool(settings.get("auto_signal_alerts_enabled", False)),
         "scheduler_digest_enabled": bool(settings.get("scheduler_digest_enabled", False)),
+        "ai_provider": str(settings.get("ai_provider") or "deepseek"),
+        "ai_base_url": str(settings.get("ai_base_url") or ""),
+        "ai_model": str(settings.get("ai_model") or ""),
+        "has_ai_api_key": has_ai_api_key(client.env_path),
+        "masked_ai_api_key": masked_ai_api_key(client.env_path),
     }
 
 def _build_dashboard_settings(db: Database, client: SteamDTClient) -> Dict[str, Any]:
@@ -192,6 +201,7 @@ def _build_dashboard_settings(db: Database, client: SteamDTClient) -> Dict[str, 
     out: Dict[str, Any] = {k: settings.get(k) for k in _DASHBOARD_SETTINGS_WHITELIST}
     out["has_api_key"] = client.has_api_key()
     out["has_webhook"] = bool(raw_hook)
+    out["has_ai_api_key"] = has_ai_api_key(client.env_path)
     return out
 
 def _is_masked_api_key(candidate: str, client: SteamDTClient) -> bool:

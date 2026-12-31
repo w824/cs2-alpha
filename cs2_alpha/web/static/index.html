@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CS2 Alpha · 饰品量化投研与 T+7 信号终端 V2.0</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=4.4" />
   <script src="/static/vendor/echarts.min.js"></script>
 </head>
 <body>
@@ -178,6 +178,7 @@
                   <span class="rarity-badge hidden" id="hero-rarity-badge"></span>
                   <span class="container-badge hidden" id="hero-container-badge"></span>
                   <span class="phase-badge hidden" id="hero-phase-badge"></span>
+                  <span class="chip-badge hidden" id="hero-chip-badge"></span>
                   <span class="source-badge" id="hero-source">--</span>
                 </div>
                 <div class="hero-subrow mono">
@@ -188,6 +189,7 @@
                 <div class="hero-links-row">
                   <div class="platform-links" id="hero-platform-links"></div>
                   <div class="hero-actions" id="hero-actions">
+                    <button type="button" class="btn btn-sm btn-primary" id="btn-ai-analyze" disabled>AI 研判</button>
                     <button type="button" class="btn btn-sm btn-secondary" id="btn-open-position" disabled>仓位计算</button>
                     <button type="button" class="btn btn-sm btn-secondary hidden" id="btn-hero-add-lot">+ 补仓批次</button>
                     <button type="button" class="btn btn-sm btn-amber hidden" id="btn-hero-close-trade">平仓结算</button>
@@ -343,6 +345,7 @@
                 <span class="sd-title">筹码供需趋势（悠悠在售量 vs 求购量）</span>
                 <span class="sd-badge mono" id="supply-demand-badge">--</span>
               </div>
+              <div class="sd-dynamics-bar hidden" id="supply-demand-dynamics"></div>
               <div class="sd-hint hidden" id="supply-demand-hint"></div>
               <div id="chart-supply-demand" class="chart-supply-demand hidden"></div>
             </div>
@@ -382,6 +385,30 @@
             <span class="mono card-badge" id="qlib-composite-badge">综合 --</span>
           </div>
           <div id="chart-radar" class="chart-radar"></div>
+        </div>
+
+        <div class="intel-card ai-review-card" id="ai-review-card">
+          <div class="card-header">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+              <h2>AI 深度研判与防陷阱审查</h2>
+              <span class="mono card-meta" id="ai-review-model-badge">待研判</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+              <button type="button" class="btn-tiny" id="btn-ai-copy-prompt" title="复制结构化行情提示词给外部 AI">复制Prompt</button>
+              <button type="button" class="btn-tiny primary" id="btn-ai-run-card" disabled>立即研判</button>
+            </div>
+          </div>
+          <div class="ai-intel-row">
+            <input
+              type="text"
+              id="ai-external-intel"
+              maxlength="300"
+              placeholder="可选：补充盘外情报/传闻（如大户砸盘、更新预期、龙头动向），供 AI 交叉核验"
+            />
+          </div>
+          <div class="ai-review-body" id="ai-review-body">
+            <div class="ai-review-empty">点击「AI 研判」，结合近 15 根 K 线实体/上下影、大盘、求购趋势与持仓锁仓状态给出实盘判定（支持无 Key 离线深度版与大模型实时版）。</div>
+          </div>
         </div>
 
         <div class="intel-card">
@@ -990,6 +1017,45 @@
         </div>
 
         <div class="settings-section-box">
+          <div class="subchart-title" style="margin-bottom:6px;">AI 大模型深度研判配置（支持本机 Antigravity CLI / DeepSeek / 通义千问 / 硅基流动 / Gemini / Ollama，免 Key 也可使用）</div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="settings-ai-provider">模型提供方</label>
+              <select id="settings-ai-provider">
+                <option value="agy_cli">Antigravity CLI (本机 agy · 免 API Key)</option>
+                <option value="deepseek">DeepSeek (deepseek-chat)</option>
+                <option value="qwen">通义千问 DashScope (qwen-plus)</option>
+                <option value="siliconflow">硅基流动 SiliconFlow (DeepSeek-V3)</option>
+                <option value="gemini">Google Gemini (gemini-2.5-flash)</option>
+                <option value="openai">OpenAI (gpt-4o-mini)</option>
+                <option value="ollama">本地 Ollama (免 API Key)</option>
+                <option value="custom">自定义 OpenAI 兼容接口</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="settings-ai-model">模型名称 Model</label>
+              <input type="text" id="settings-ai-model" placeholder="deepseek-chat / gemini-4-hydrogen-medium" />
+            </div>
+          </div>
+          <div class="form-group" style="margin-top:8px;">
+            <label for="settings-ai-base-url">API Base URL（本机 agy CLI 留空即可）</label>
+            <input type="text" id="settings-ai-base-url" placeholder="https://api.deepseek.com/v1（agy CLI 留空）" />
+          </div>
+          <div class="form-group" style="margin-top:8px;">
+            <label for="settings-ai-api-key">AI_API_KEY（仅保存至本地 .env，绝不写入脱敏备份）</label>
+            <div class="webhook-status-row">
+              <span class="hint-text mono" id="settings-ai-key-status">当前状态：未配置</span>
+              <button type="button" class="btn-tiny danger hidden" id="btn-clear-ai-key">清除密钥</button>
+            </div>
+            <div class="webhook-input-row">
+              <input type="password" id="settings-ai-api-key" placeholder="输入 AI API Key（留空保留原配置）" autocomplete="off" />
+              <button type="button" class="btn btn-secondary" id="btn-test-ai">测试 AI 连通性</button>
+            </div>
+            <div class="webhook-test-result hidden" id="settings-ai-test-result"></div>
+          </div>
+        </div>
+
+        <div class="settings-section-box">
           <div class="subchart-title" style="margin-bottom:6px;">SteamDT 配额预算与省流优先级引擎 (F4)</div>
           <div class="scheduler-status-box mono" id="settings-quota-summary">今日配额统计加载中...</div>
           <div class="quota-endpoints-row" id="settings-quota-endpoints"></div>
@@ -1268,6 +1334,6 @@
   <!-- 全局 Toast 通知 -->
   <div class="toast-container" id="toast-container"></div>
 
-  <script type="module" src="/static/app.js?v=4.1"></script>
+  <script type="module" src="/static/app.js?v=4.4"></script>
 </body>
 </html>

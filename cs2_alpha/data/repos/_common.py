@@ -33,6 +33,9 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "alert_sound_enabled": "true",
     "auto_signal_alerts_enabled": "false",
     "scheduler_digest_enabled": "false",
+    "ai_provider": "deepseek",
+    "ai_base_url": "https://api.deepseek.com/v1",
+    "ai_model": "deepseek-chat",
 }
 
 BACKUP_SAFE_SETTING_KEYS: Set[str] = {
@@ -53,6 +56,9 @@ BACKUP_SAFE_SETTING_KEYS: Set[str] = {
     "alert_sound_enabled",
     "auto_signal_alerts_enabled",
     "scheduler_digest_enabled",
+    "ai_provider",
+    "ai_base_url",
+    "ai_model",
 }
 
 BUILTIN_MARKET_EVENTS: List[Dict[str, str]] = [

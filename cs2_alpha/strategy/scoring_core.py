@@ -25,6 +25,13 @@ from cs2_alpha.strategy.indicators import (
 
 TZ_CN = timezone(timedelta(hours=8))
 
+ENTRY_TRAP_CODES: Tuple[str, ...] = (
+    "falling_knife_bar",
+    "continuous_bleeding",
+    "upper_shadow_distribution",
+    "supply_dump_bid_retreat",
+)
+
 # 校准后的持仓周期模板（P1-1）
 HORIZON_PROFILES: Dict[str, Dict[str, Any]] = {
     "short": {
@@ -784,6 +791,241 @@ def evaluate_four_dimensions(
     }
 
 
+def detect_entry_traps(
+    *,
+    current_price: float,
+    calc_points: Optional[List[Dict[str, Any]]] = None,
+    ma_info: Optional[Dict[str, Any]] = None,
+    macd_info: Optional[Dict[str, Any]] = None,
+    pivots: Optional[Dict[str, Any]] = None,
+    market_snap: Optional[Dict[str, Any]] = None,
+    snapshot_delta: Optional[Dict[str, Any]] = None,
+    broad: Optional[Dict[str, Any]] = None,
+    backtest_t7: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[Dict[str, str]], List[str]]:
+    """
+    识别追高/接飞刀/假低吸陷阱与多维共振软警示：
+    - 4 项硬性陷阱：急跌大阴线防接飞刀、连续阴跌破位、高位长上影出货、筹码抛压激增+求购撤单；
+    - 3 项软性警示：MACD 红柱腰斩减速、大盘跌破 MA5 弱势共振、T+7 历史回测胜率偏低。
+    """
+    hard_traps: List[Dict[str, str]] = []
+    soft_warnings: List[str] = []
+
+    cp = float(current_price or 0.0)
+    pts = list(calc_points or [])
+    piv = pivots or {}
+    ma_latest = (ma_info or {}).get("latest") or {}
+    ma5 = _num_or(ma_latest.get("ma5"), 0.0)
+    ma10 = _num_or(ma_latest.get("ma10"), 0.0)
+    ret_1d_pct = _num_or(piv.get("ret_1d_pct"), 0.0)
+    ret_3d_pct = _num_or(piv.get("ret_3d_pct"), 0.0)
+    ret_14d_pct = _num_or(piv.get("ret_14d_pct"), 0.0)
+    ret_30d_pct = _num_or(piv.get("ret_30d_pct"), 0.0)
+
+    # 若末根为跨日/延迟合成的平盘虚拟 Shadow Bar（涨跌幅 < 1%），沿用前一根真实 K 线判定连续阴跌与长上影
+    eval_pts = pts
+    eff_ret_1d_pct = ret_1d_pct
+    eff_ret_3d_pct = ret_3d_pct
+    if len(pts) >= 2 and bool(pts[-1].get("_is_shadow")):
+        sh_o = _num_or(pts[-1].get("open"), 0.0)
+        sh_c = _num_or(pts[-1].get("close"), 0.0)
+        sh_chg = abs((sh_c - sh_o) / sh_o * 100.0) if sh_o > 0.0 else 0.0
+        if sh_chg < 1.0:
+            eval_pts = pts[:-1]
+            if len(eval_pts) >= 2:
+                prev_c = _num_or(eval_pts[-2].get("close"), 0.0)
+                last_c = _num_or(eval_pts[-1].get("close"), 0.0)
+                if prev_c > 0.0 and last_c > 0.0:
+                    eff_ret_1d_pct = (last_c - prev_c) / prev_c * 100.0
+            if len(eval_pts) >= 4:
+                base3_c = _num_or(eval_pts[-4].get("close"), 0.0)
+                last_c = _num_or(eval_pts[-1].get("close"), 0.0)
+                if base3_c > 0.0 and last_c > 0.0:
+                    eff_ret_3d_pct = (last_c - base3_c) / base3_c * 100.0
+
+    def _check_falling_knife_bar(bar: Dict[str, Any], prev_close: float) -> Optional[Tuple[float, float, float]]:
+        o = _num_or(bar.get("open"), 0.0)
+        c = _num_or(bar.get("close"), 0.0)
+        hi = _num_or(bar.get("high"), 0.0)
+        lo = _num_or(bar.get("low"), 0.0)
+        if prev_close <= 0.0 or o <= 0.0 or c <= 0.0 or hi < lo or c >= o:
+            return None
+        rng = max(hi - lo, 1e-6)
+        lower_ratio = max(0.0, c - lo) / rng
+        bar_ret = (c - prev_close) / prev_close * 100.0
+        if bar_ret <= -5.0 and lower_ratio < 0.25:
+            return bar_ret, lower_ratio, (o + c) * 0.5
+        return None
+
+    # 1) 急跌大阴线防接飞刀（含跨日虚拟 Shadow Bar 或次日弱反抽未收复 MA5 与大阴线实体中轴时的持续保护）
+    real_pts = [b for b in pts if not bool(b.get("_is_shadow"))]
+    knife_hit: Optional[Tuple[str, float, float, float]] = None
+    if len(real_pts) >= 2:
+        prev_real_c = _num_or(real_pts[-2].get("close"), 0.0)
+        hit_last = _check_falling_knife_bar(real_pts[-1], prev_real_c)
+        if hit_last is not None and ma5 > 0.0 and cp < ma5:
+            b_ret, b_low, b_mid = hit_last
+            is_shadow_bounce = bool(pts and pts[-1].get("_is_shadow"))
+            if not is_shadow_bounce:
+                knife_hit = ("current", b_ret, b_low, b_mid)
+            elif cp < b_mid:
+                knife_hit = ("shadow_bounce", b_ret, b_low, b_mid)
+
+    if knife_hit is None and len(real_pts) >= 3:
+        prev2_real_c = _num_or(real_pts[-3].get("close"), 0.0)
+        hit_prev = _check_falling_knife_bar(real_pts[-2], prev2_real_c)
+        if hit_prev is not None and ma5 > 0.0:
+            b_ret, b_low, b_mid = hit_prev
+            last_real = real_pts[-1]
+            o_now = _num_or(last_real.get("open"), 0.0)
+            c_now = _num_or(last_real.get("close"), 0.0)
+            hi_now = _num_or(last_real.get("high"), 0.0)
+            lo_now = _num_or(last_real.get("low"), 0.0)
+            body_gain = ((c_now - o_now) / o_now) if o_now > 0.0 else 0.0
+            low_shadow_now = (
+                max(0.0, min(o_now, c_now) - lo_now) / max(hi_now - lo_now, 1e-6)
+                if hi_now > lo_now
+                else 0.0
+            )
+            if cp < ma5 and cp < b_mid and body_gain < 0.03 and low_shadow_now < 0.40:
+                knife_hit = ("next_day_weak", b_ret, b_low, b_mid)
+
+    if knife_hit is not None:
+        kind, b_ret, b_low, b_mid = knife_hit
+        if kind == "current":
+            detail_msg = (
+                f"最新日K单日下跌 {b_ret:.2f}% 收阴破 MA5(¥{ma5:.2f})，"
+                f"且下影线占比仅 {b_low * 100:.0f}% (<25%)，抛压尚未出清"
+            )
+        else:
+            detail_msg = (
+                f"前一根日K急跌 {b_ret:.2f}% 收光脚阴线（下影 {b_low * 100:.0f}%），"
+                f"当前现价 ¥{cp:.2f} 仍低于 MA5(¥{ma5:.2f}) 与阴线中轴(¥{b_mid:.2f})，弱反抽未确认企稳"
+            )
+        hard_traps.append(
+            {
+                "code": "falling_knife_bar",
+                "title": "急跌大阴线防接飞刀",
+                "detail": detail_msg,
+            }
+        )
+
+    # 2) 连续阴跌破位
+    if len(eval_pts) >= 3:
+        b1, b2, b3 = eval_pts[-3], eval_pts[-2], eval_pts[-1]
+        o1, c1 = _num_or(b1.get("open"), 0.0), _num_or(b1.get("close"), 0.0)
+        o2, c2 = _num_or(b2.get("open"), 0.0), _num_or(b2.get("close"), 0.0)
+        o3, c3 = _num_or(b3.get("open"), 0.0), _num_or(b3.get("close"), 0.0)
+        if (
+            o1 > 0.0 and o2 > 0.0 and o3 > 0.0
+            and c1 < o1 and c2 < o2 and c3 < o3
+            and c3 < c2 < c1
+            and eff_ret_3d_pct <= -7.0
+            and ma5 > 0.0 and ma10 > 0.0 and cp < ma5 and cp < ma10
+        ):
+            hard_traps.append(
+                {
+                    "code": "continuous_bleeding",
+                    "title": "连续三阴破位防接飞刀",
+                    "detail": (
+                        f"连续 3 日收阴走低且 3 日累计跌幅 {eff_ret_3d_pct:.2f}% (<= -7%)，"
+                        f"现价跌破 MA5(¥{ma5:.2f}) 与 MA10(¥{ma10:.2f})"
+                    ),
+                }
+            )
+
+    # 3) 高位长上影出货陷阱
+    if eval_pts and (ret_14d_pct >= 15.0 or ret_30d_pct >= 25.0):
+        last_bar = eval_pts[-1]
+        o = _num_or(last_bar.get("open"), 0.0)
+        c = _num_or(last_bar.get("close"), 0.0)
+        hi = _num_or(last_bar.get("high"), 0.0)
+        lo = _num_or(last_bar.get("low"), 0.0)
+        if lo > 0.0 and hi > lo and cp > 0.0:
+            amp_pct = (hi - lo) / lo * 100.0
+            upper_shadow_ratio = max(0.0, hi - max(o, c)) / max(hi - lo, 1e-6)
+            drop_from_high_pct = (cp - hi) / hi * 100.0
+            if amp_pct >= 6.0 and upper_shadow_ratio >= 0.55 and drop_from_high_pct <= -5.0:
+                hard_traps.append(
+                    {
+                        "code": "upper_shadow_distribution",
+                        "title": "高位长上影出货陷阱",
+                        "detail": (
+                            f"波段大涨后日内冲高回落 {drop_from_high_pct:.2f}%，"
+                            f"振幅 {amp_pct:.1f}% 且上影占比 {upper_shadow_ratio * 100:.0f}% (>=55%)"
+                        ),
+                    }
+                )
+
+    # 4) 筹码抛压激增 + 求购撤单
+    snap_d = snapshot_delta or {}
+    d_sell_raw = snap_d.get("delta_youpin_sell_cnt")
+    d_bid_raw = snap_d.get("delta_youpin_bid_cnt")
+    if d_sell_raw is not None and d_bid_raw is not None:
+        d_sell = _num_or(d_sell_raw, 0.0)
+        d_bid = _num_or(d_bid_raw, 0.0)
+        yp_sell_cnt = int(_num_or((market_snap or {}).get("youpin_sell_cnt"), 0.0))
+        ratio_ok = True if yp_sell_cnt <= 0 else (d_sell / float(yp_sell_cnt) >= 0.05)
+        if d_sell >= 25.0 and ratio_ok and d_bid <= -5.0 and ret_1d_pct <= -2.0:
+            hard_traps.append(
+                {
+                    "code": "supply_dump_bid_retreat",
+                    "title": "筹码抛压激增与求购撤单",
+                    "detail": (
+                        f"悠悠在售激增 {int(d_sell):+d} 件的同时求购减少 {int(d_bid):+d} 单，"
+                        f"且当日收跌 {ret_1d_pct:.2f}%，谨防筹码踩踏"
+                    ),
+                }
+            )
+
+    # 软性警示 1：MACD 红柱腰斩减速
+    macd_latest = (macd_info or {}).get("latest") or {}
+    hist_raw = macd_latest.get("hist")
+    prev_hist_raw = macd_latest.get("prev_hist")
+    if hist_raw is not None and prev_hist_raw is not None:
+        hist_val = _num_or(hist_raw, 0.0)
+        prev_hist_val = _num_or(prev_hist_raw, 0.0)
+        if prev_hist_val > 0.0 and 0.0 <= hist_val < prev_hist_val * 0.65 and ret_1d_pct < -2.0:
+            soft_warnings.append(
+                f"MACD 红柱由 {prev_hist_val:.2f} 缩至 {hist_val:.2f}（动能明显减弱）且日内收跌 {ret_1d_pct:.2f}%，谨防多转空"
+            )
+
+    # 软性警示 2：大盘跌破 MA5 弱势共振
+    b = broad or {}
+    b_diff = b.get("diff_yesterday_ratio_pct")
+    b_idx = _num_or(b.get("index_now"), 0.0)
+    b_ma5 = _num_or(b.get("ma5"), 0.0)
+    if (
+        b_diff is not None
+        and _num_or(b_diff, 0.0) <= -1.2
+        and b_idx > 0.0
+        and b_ma5 > 0.0
+        and b_idx < b_ma5
+        and ret_1d_pct <= -3.0
+    ):
+        soft_warnings.append(
+            f"CS2 大盘跌破 MA5({b_ma5:.2f}) 且单日下跌 {float(b_diff):+.2f}%，当前个股回调属大盘弱势共振"
+        )
+
+    # 软性警示 3：T+7 历史回测胜率偏低
+    bt = backtest_t7 or {}
+    trades_cnt = int(_num_or(bt.get("trades_count"), 0.0))
+    wr_pct = bt.get("win_rate_pct")
+    avg_net_pct = bt.get("avg_net_return_pct")
+    if (
+        trades_cnt >= 8
+        and wr_pct is not None
+        and avg_net_pct is not None
+        and float(wr_pct) < 40.0
+        and float(avg_net_pct) < -2.0
+    ):
+        soft_warnings.append(
+            f"T+7 历史回测共 {trades_cnt} 笔胜率仅 {float(wr_pct):.1f}%（均收益 {float(avg_net_pct):+.2f}%），历史上急冲易套"
+        )
+
+    return hard_traps, soft_warnings
+
+
 def evaluate_cro_veto(
     *,
     raw_score: float,
@@ -803,6 +1045,13 @@ def evaluate_cro_veto(
     now_ts: int = 0,
     rsi_veto_threshold: float = 73.0,
     skip_liquidity_rules: bool = False,
+    calc_points: Optional[List[Dict[str, Any]]] = None,
+    macd_info: Optional[Dict[str, Any]] = None,
+    snapshot_delta: Optional[Dict[str, Any]] = None,
+    broad: Optional[Dict[str, Any]] = None,
+    backtest_t7: Optional[Dict[str, Any]] = None,
+    chip_behavior: Optional[Dict[str, Any]] = None,
+    precomputed_traps: Optional[Tuple[List[Dict[str, str]], List[str]]] = None,
 ) -> Tuple[Dict[str, Any], float, str, str, str]:
     """
     执行 CRO 5 项风控核验（只降级不升级）：
@@ -962,6 +1211,57 @@ def evaluate_cro_veto(
     if prob_cone.get("available") and prob_cone.get("t7_var90_pct") is not None and float(prob_cone["t7_var90_pct"]) < -12.0:
         warnings.append(f"T+7 VaR90 极端下行风险 {float(prob_cone['t7_var90_pct']):.1f}%，控制单品仓位")
 
+    # 规则 6（扩展多维保护）：急跌大阴线防接飞刀 / 连续阴跌 / 高位长上影 / 筹码抛压激增
+    if precomputed_traps is not None:
+        hard_traps = [dict(t) for t in precomputed_traps[0]]
+        trap_warnings = list(precomputed_traps[1])
+    else:
+        hard_traps, trap_warnings = detect_entry_traps(
+            current_price=current_price,
+            calc_points=calc_points,
+            ma_info=ma_info,
+            macd_info=macd_info,
+            pivots=pivots,
+            market_snap=market_snap,
+            snapshot_delta=snapshot_delta,
+            broad=broad,
+            backtest_t7=backtest_t7,
+        )
+
+    cb = chip_behavior or {}
+    cb_code = str(cb.get("behavior_code") or "")
+    cb_abs = str(cb.get("support_absorption") or "")
+    trap_codes_set = {str(t.get("code") or "") for t in hard_traps}
+    ma20_val = _num_or((ma_info.get("latest") or {}).get("ma20"), 0.0)
+    sl_val = _num_or(levels.get("stop_loss"), 0.0)
+
+    # 良性洗盘已现强自然承接且守住 MA20 与止损位时，仅解除单日急跌/短时撤单拦截（不放行连续阴跌或高位长上影）
+    if (
+        cb_code == "healthy_washout"
+        and cb_abs == "strong"
+        and (ma20_val <= 0.0 or cp >= ma20_val)
+        and (sl_val <= 0.0 or cp > sl_val)
+        and not (trap_codes_set & {"continuous_bleeding", "upper_shadow_distribution"})
+    ):
+        removed = [t for t in hard_traps if t.get("code") in ("falling_knife_bar", "supply_dump_bid_retreat")]
+        if removed:
+            hard_traps = [t for t in hard_traps if t.get("code") not in ("falling_knife_bar", "supply_dump_bid_retreat")]
+            warnings.append("已现自然承接确认（良性洗盘），解除急跌接刀拦截")
+
+    if hard_traps:
+        rules_hit.extend(hard_traps)
+    if trap_warnings:
+        warnings.extend(trap_warnings)
+
+    if cb_code == "suspected_distribution":
+        rules_hit.append(
+            {
+                "code": "maker_distribution_risk",
+                "title": "疑似庄家高位派发/跑路",
+                "detail": str(cb.get("one_line_verdict") or "高位多轮拉升后出现持续抛压或长上影且缺乏承接"),
+            }
+        )
+
     # 原始信号档位（P1-1：net_rr_ratio < 1.0 禁止评为 strong_buy）
     if raw_score >= 80.0:
         raw_tier = "strong_buy"
@@ -996,6 +1296,13 @@ def evaluate_cro_veto(
         ):
             cap_tier = "avoid"
             cap_label = "高危规避"
+        elif "maker_distribution_risk" in codes:
+            if len(non_stale_codes) >= 2 or raw_score < 65.0:
+                cap_tier = "avoid"
+                cap_label = "高危规避·疑似派发"
+            else:
+                cap_tier = "caution"
+                cap_label = "疑似高位派发·禁止抄底"
         elif "rsi_overbought_chase" in codes or "thin_bid_or_wide_spread" in codes:
             cap_tier = "caution"
             cap_label = "风控否决·谨防回撤"
@@ -1005,6 +1312,9 @@ def evaluate_cro_veto(
         elif codes == {"stale_data_warning"}:
             cap_tier = "watch"
             cap_label = "数据陈旧·建议先刷新"
+        elif any(c in ENTRY_TRAP_CODES for c in codes):
+            cap_tier = "watch"
+            cap_label = "散户砸盘/洗盘·暂缓接刀等承接" if cb_code == "retail_dump" else "急跌/异动观望·防接飞刀"
         else:
             cap_tier = "watch"
             cap_label = "风控否决·观望等回踩"

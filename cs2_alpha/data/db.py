@@ -329,6 +329,24 @@ class Database(
 
                 CREATE INDEX IF NOT EXISTS idx_market_events_date
                     ON market_events(event_date ASC);
+
+                CREATE TABLE IF NOT EXISTS ai_reviews (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    item_id INTEGER NOT NULL,
+                    market_hash_name TEXT NOT NULL,
+                    provider TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '',
+                    mode TEXT NOT NULL DEFAULT 'llm',
+                    verdict_tag TEXT NOT NULL DEFAULT '',
+                    action_bias TEXT NOT NULL DEFAULT 'wait',
+                    confidence INTEGER NOT NULL DEFAULT 50,
+                    result_json TEXT NOT NULL,
+                    prompt_text TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_ai_reviews_item_time
+                    ON ai_reviews(item_id, created_at DESC);
                 """
             )
 
@@ -617,6 +635,13 @@ class Database(
             "alert_sound_enabled": raw.get("alert_sound_enabled", "true").strip().lower() == "true",
             "auto_signal_alerts_enabled": raw.get("auto_signal_alerts_enabled", "false").strip().lower() == "true",
             "scheduler_digest_enabled": raw.get("scheduler_digest_enabled", "false").strip().lower() == "true",
+            "ai_provider": str(raw.get("ai_provider") or DEFAULT_SETTINGS["ai_provider"]).strip() or "deepseek",
+            "ai_base_url": str(
+                raw.get("ai_base_url") if raw.get("ai_base_url") is not None else DEFAULT_SETTINGS["ai_base_url"]
+            ).strip(),
+            "ai_model": str(
+                raw.get("ai_model") if raw.get("ai_model") is not None else DEFAULT_SETTINGS["ai_model"]
+            ).strip(),
         }
 
     def update_settings(self, updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -640,6 +665,9 @@ class Database(
             "alert_sound_enabled",
             "auto_signal_alerts_enabled",
             "scheduler_digest_enabled",
+            "ai_provider",
+            "ai_base_url",
+            "ai_model",
         }
         with self.connect() as conn:
             changed = False

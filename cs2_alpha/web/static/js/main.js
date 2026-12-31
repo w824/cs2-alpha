@@ -50,19 +50,25 @@ import {
   updateCloseTradePreview,
 } from "./ledger.js";
 import {
+  applyAiProviderPreset,
   handleConfirmImport,
+  handleCopyAiPrompt,
   handleDownloadBackup,
   handleRestoreBackup,
+  handleRunAiReview,
   handleRunResolve,
   handleSaveItemEdit,
   handleSaveSettings,
   handleSendDigestNow,
   handleSyncMetadata,
+  handleTestAiConnection,
   handleTestWebhook,
+  loadCachedAiReview,
   openBroadDetailModal,
   openImportModal,
   openItemEditModal,
   openSettingsModal,
+  renderAiReviewEmpty,
   renderResolveResults,
   syncToolbarFromSettings,
 } from "./modals.js";
@@ -269,6 +275,13 @@ export function renderPoolList() {
         ? `<span class="tag-style">${escapeHtml(it.special_style.toUpperCase())}</span>`
         : "";
       const groupTag = `<span class="tag-group">${escapeHtml(it.group_name || "默认")}</span>`;
+      const cb = it.chip_behavior || null;
+      const chipTagHtml =
+        cb && cb.available && cb.behavior_label
+          ? `<span class="tag-chip chip-${escapeHtml(cb.behavior_code || "accumulating")}" title="庄家出货可行性：${escapeHtml(
+              cb.maker_exit_label || "低"
+            )}｜${escapeHtml(cb.one_line_verdict || "")}">${escapeHtml(cb.behavior_label)}</span>`
+          : "";
 
       if (state.activePool === "holding") {
         const h = it.holding || {};
@@ -317,6 +330,7 @@ export function renderPoolList() {
                 ${styleTag}
                 ${lotBadgeHtml}
                 ${containerBadgeHtml}
+                ${chipTagHtml}
                 <span class="t7-pill ${lockCls}">${escapeHtml(h.lock_status_text || "--")}</span>
               </div>
               <span class="signal-pill sig-${escapeHtml(holdPillTier)}">${escapeHtml(
@@ -370,6 +384,7 @@ export function renderPoolList() {
               ${groupTag}
               ${styleTag}
               ${containerBadgeHtml}
+              ${chipTagHtml}
               ${buyZoneTag}
               ${croTag}
             </div>
@@ -514,6 +529,7 @@ async function _loadDashboardOnce(preferredItemId = null) {
     } else {
       state.currentDetail = null;
       renderEmptyCenter();
+      renderAiReviewEmpty();
     }
   } catch (err) {
     showToast(`看板数据加载失败：${err.message}`, "error");
@@ -555,6 +571,7 @@ export async function selectItem(itemId) {
     renderMainAndSubCharts(detail);
     renderRightPanel(detail);
     loadItemSnapshots(itemId);
+    loadCachedAiReview(itemId);
   } catch (err) {
     showToast(`加载饰品详情失败：${err.message}`, "error");
   }
@@ -756,6 +773,7 @@ function bindEvents() {
       } else {
         state.currentDetail = null;
         renderEmptyCenter();
+        renderAiReviewEmpty();
       }
     });
   });
@@ -974,6 +992,9 @@ function bindEvents() {
   );
 
   $("btn-open-position")?.addEventListener("click", openPositionModal);
+  $("btn-ai-analyze")?.addEventListener("click", () => handleRunAiReview({ scrollToCard: true }));
+  $("btn-ai-run-card")?.addEventListener("click", () => handleRunAiReview({ scrollToCard: false }));
+  $("btn-ai-copy-prompt")?.addEventListener("click", handleCopyAiPrompt);
   $("btn-calc-position")?.addEventListener("click", handleCalculatePosition);
   $("btn-hero-close-trade")?.addEventListener("click", () => {
     if (state.currentDetail && state.currentDetail.pool === "holding") {
@@ -1042,6 +1063,23 @@ function bindEvents() {
   );
   $("btn-test-webhook")?.addEventListener("click", handleTestWebhook);
   $("btn-send-digest-now")?.addEventListener("click", handleSendDigestNow);
+  $("settings-ai-provider")?.addEventListener("change", (ev) => {
+    applyAiProviderPreset(ev.target.value);
+  });
+  $("btn-test-ai")?.addEventListener("click", handleTestAiConnection);
+  $("btn-clear-ai-key")?.addEventListener("click", () => {
+    state.settingsClearAiKeyRequested = true;
+    const statusEl = $("settings-ai-key-status");
+    if (statusEl) {
+      statusEl.textContent = "已标记清除原 AI Key，点击「保存设置」后生效";
+      statusEl.className = "hint-text mono";
+    }
+    const inputEl = $("settings-ai-api-key");
+    if (inputEl) {
+      inputEl.value = "";
+      inputEl.placeholder = "已清空（保存后将移除当前 AI Key）";
+    }
+  });
   $("btn-clear-webhook")?.addEventListener("click", () => {
     state.settingsClearWebhookRequested = true;
     const statusEl = $("settings-webhook-status");

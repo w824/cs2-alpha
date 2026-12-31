@@ -202,6 +202,21 @@ export function renderItemHero(detail) {
     }
   }
 
+  const cb = detail.chip_behavior || null;
+  const chipEl = $("hero-chip-badge");
+  if (chipEl) {
+    if (cb && cb.available && cb.behavior_label) {
+      const exitLbl = cb.maker_exit_label || "低";
+      chipEl.textContent = `博弈：${cb.behavior_label} · 出货:${exitLbl}`;
+      chipEl.className = `chip-badge chip-${cb.behavior_code || "accumulating"}`;
+      const evLines = Array.isArray(cb.evidence) ? cb.evidence.join("\n") : "";
+      chipEl.title = `${cb.one_line_verdict || ""}${evLines ? `\n${evLines}` : ""}`;
+    } else {
+      chipEl.className = "chip-badge hidden";
+      chipEl.title = "";
+    }
+  }
+
   const styleEl = $("hero-style");
   if (detail.special_style) {
     styleEl.textContent = detail.special_style.toUpperCase();
@@ -249,6 +264,10 @@ export function renderItemHero(detail) {
 
   const posBtn = $("btn-open-position");
   if (posBtn) posBtn.disabled = !detail || !detail.id;
+  const aiBtn = $("btn-ai-analyze");
+  if (aiBtn) aiBtn.disabled = !detail || !detail.id;
+  const aiCardBtn = $("btn-ai-run-card");
+  if (aiCardBtn) aiCardBtn.disabled = !detail || !detail.id;
   const heroCloseBtn = $("btn-hero-close-trade");
   if (heroCloseBtn) {
     heroCloseBtn.classList.toggle("hidden", detail.pool !== "holding");
@@ -1238,6 +1257,10 @@ export function renderMainAndSubCharts(detail) {
 
   updateChartHud(null);
   applySubTabLayout();
+  window.requestAnimationFrame(() => {
+    safeResizeChart("main");
+    safeResizeChart("sub");
+  });
 }
 
 export async function loadItemSnapshots(itemId) {
@@ -1265,6 +1288,7 @@ export async function loadItemSnapshots(itemId) {
 
 export function renderSupplyDemandPanel(data) {
   const badgeEl = $("supply-demand-badge");
+  const dynEl = $("supply-demand-dynamics");
   const hintEl = $("supply-demand-hint");
   const chartDom = $("chart-supply-demand");
   if (!badgeEl || !hintEl || !chartDom) return;
@@ -1274,6 +1298,37 @@ export function renderSupplyDemandPanel(data) {
   badgeEl.textContent = `${count} 条快照`;
   if (state.subTab === "supply") {
     updateChartHud(null);
+  }
+
+  if (dynEl) {
+    const dyn = (data && data.dynamics) || (state.currentDetail && state.currentDetail.snapshot_dynamics) || null;
+    const cb = (state.currentDetail && state.currentDetail.chip_behavior) || null;
+    const parts = [];
+    if (dyn) {
+      const fmtWin = (label, w) => {
+        if (!w || !w.available) return null;
+        const sc = w.sell_cnt_pct !== null && w.sell_cnt_pct !== undefined ? `${w.sell_cnt_pct >= 0 ? "+" : ""}${w.sell_cnt_pct}%` : "--";
+        const bc = w.bid_cnt_pct !== null && w.bid_cnt_pct !== undefined ? `${w.bid_cnt_pct >= 0 ? "+" : ""}${w.bid_cnt_pct}%` : "--";
+        return `${label} 售${sc}/求${bc}`;
+      };
+      const wTxt = [fmtWin("短窗", dyn.short_6h), fmtWin("24h", dyn.day_24h), fmtWin("7d", dyn.swing_7d)]
+        .filter(Boolean)
+        .join(" ｜ ");
+      if (wTxt) parts.push(wTxt);
+      if (dyn.cross_platform_dump) parts.push("跨平台增供");
+      if (dyn.bid_rebounding) parts.push("求购止跌回流");
+      if (dyn.bid_price_resilient) parts.push("买一价抗跌");
+    }
+    if (cb && cb.available) {
+      parts.push(`承接：${cb.support_absorption_label || "--"}（${cb.confirmation_label || ""}）`);
+    }
+    if (parts.length) {
+      dynEl.textContent = parts.join(" · ");
+      dynEl.classList.remove("hidden");
+    } else {
+      dynEl.classList.add("hidden");
+      dynEl.textContent = "";
+    }
   }
 
   if (count <= 1 || snapshots.length <= 1) {
@@ -1570,12 +1625,15 @@ export function renderEmptyCenter() {
   $("hero-rarity-badge")?.classList.add("hidden");
   $("hero-container-badge")?.classList.add("hidden");
   $("hero-phase-badge")?.classList.add("hidden");
+  $("hero-chip-badge")?.classList.add("hidden");
   $("hero-source").textContent = "--";
   $("hero-source").title = "";
   $("hero-mhn").textContent = "--";
   $("hero-group").textContent = "可通过「更多 -> 批量粘贴导入」添加条目";
   if ($("hero-platform-links")) $("hero-platform-links").innerHTML = "";
   if ($("btn-open-position")) $("btn-open-position").disabled = true;
+  if ($("btn-ai-analyze")) $("btn-ai-analyze").disabled = true;
+  if ($("btn-ai-run-card")) $("btn-ai-run-card").disabled = true;
   $("btn-hero-close-trade")?.classList.add("hidden");
 
   $("hero-spot").textContent = "--";

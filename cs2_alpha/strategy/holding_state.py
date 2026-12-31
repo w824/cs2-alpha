@@ -122,6 +122,7 @@ def compute_holding_state(
     rsi14: Optional[float] = None,
     macd_hist_series: Optional[List[Optional[float]]] = None,
     lots: Optional[List[Dict[str, Any]]] = None,
+    chip_behavior: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     计算持仓池 T+7 锁定倒计时（支持多批次独立 T+7 与 Steam 官方太平洋午夜规则）、保本价、扣费净浮盈、
@@ -510,6 +511,34 @@ def compute_holding_state(
         suggested_sell_ratio_pct = round(suggested_sell_qty / qty * 100.0, 1)
         sell_plan_summary = f"{sell_plan_summary}（仅可卖已解锁 {unlocked_qty} 件，另有 {locked_qty} 件锁定中）"
 
+    cb = chip_behavior or {}
+    cb_code = str(cb.get("behavior_code") or "")
+    cb_exit = str(cb.get("maker_exit_feasibility") or "low")
+    chip_holding_hint = ""
+    if cb_code in ("retail_dump", "healthy_washout"):
+        if is_locked:
+            chip_holding_hint = (
+                "【筹码博弈】当前更偏向散户砸盘/洗盘而非庄家出货（出货可行性偏低），"
+                "锁仓期按兵不动，切忌第一天下跌急着补仓导致新旧仓位一起锁 7 天。"
+            )
+        elif holding_state != "stop_triggered":
+            chip_holding_hint = (
+                "【筹码博弈】庄家出货可行性偏低，当前回调偏洗盘或散户恐慌盘出逃，"
+                "未破结构止损前避免在情绪低点割肉，盯紧 MA20 承接与求购回流。"
+            )
+    elif cb_code == "suspected_distribution":
+        if is_locked:
+            chip_holding_hint = (
+                "【筹码博弈】出现高位派发/跑路迹象，虽仍在锁仓期，建议提前规划解锁后反抽离场价位。"
+            )
+        else:
+            chip_holding_hint = (
+                "【筹码博弈】出现疑似高位派发迹象，建议借反抽优先分批减仓兑现，严守移动止盈线。"
+            )
+
+    if chip_holding_hint:
+        holding_advice = f"{holding_advice} {chip_holding_hint}"
+
     return {
         "holding_state": holding_state,
         "is_locked": is_locked,
@@ -532,6 +561,7 @@ def compute_holding_state(
         "holding_stop": holding_stop,
         "holding_action_label": holding_action_label,
         "holding_advice": holding_advice,
+        "chip_holding_hint": chip_holding_hint,
         "suggested_sell_qty": suggested_sell_qty,
         "suggested_keep_qty": suggested_keep_qty,
         "suggested_sell_ratio_pct": suggested_sell_ratio_pct,

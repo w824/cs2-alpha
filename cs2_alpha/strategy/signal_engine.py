@@ -20,6 +20,7 @@ from cs2_alpha.data.db import BASE_DIR, DEFAULT_DB_PATH, Database
 from cs2_alpha.data.steamdt_client import sanitize_platform_entry
 from cs2_alpha.strategy.backtest_t7 import run_t7_backtest
 from cs2_alpha.strategy.changepoints import detect_market_changepoints
+from cs2_alpha.strategy.chip_behavior import analyze_chip_behavior, empty_chip_behavior
 from cs2_alpha.strategy.factors import (
     _num_or,
     apply_cross_sectional_rank,
@@ -35,12 +36,14 @@ from cs2_alpha.strategy.indicators import (
 )
 from cs2_alpha.strategy.prob_cone import simulate_t7_price_cone
 from cs2_alpha.strategy.scoring_core import (
+    ENTRY_TRAP_CODES,
     HORIZON_PROFILES,
     TIER_LABELS,
     TIER_ORDER,
     breakeven_price as _breakeven,
     clamp as _clamp,
     compute_levels as _compute_levels,
+    detect_entry_traps,
     evaluate_broad_regime,
     evaluate_cro_veto as _evaluate_cro_veto,
     evaluate_four_dimensions as _evaluate_four_dimensions,
@@ -427,6 +430,9 @@ def _analyze_item_core(
     snapshots_cache: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
     meta_batch: Optional[Dict[str, Dict[str, Any]]] = None,
     lots_by_item: Optional[Dict[int, List[Dict[str, Any]]]] = None,
+    dynamics_batch: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
+    group_resonance_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    nearby_events: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     mhn = item["market_hash_name"]
     style = str(item.get("special_style") or "").strip()
@@ -482,6 +488,12 @@ def _analyze_item_core(
     avg_7d = (snapshot or {}).get("avg_7d") or {}
     avg_7d_youpin, avg_7d_all = _extract_avg_7d(avg_7d)
     snapshot_delta = db.get_snapshot_delta(mhn, special_style=style)
+    if dynamics_batch is not None:
+        snapshot_dynamics = dynamics_batch.get((mhn, style)) or db.get_snapshot_dynamics(
+            mhn, special_style=style, now_ts=now_ts
+        )
+    else:
+        snapshot_dynamics = db.get_snapshot_dynamics(mhn, special_style=style, now_ts=now_ts)
 
     # 定盘现价：特殊款式强制以款式专属 K 线收盘价定盘
     current_price: Optional[float] = None
@@ -657,6 +669,7 @@ def _analyze_item_core(
                 fee_cap_cny=fee_cap_cny,
                 t7_rule=t7_rule,
                 now_ts=now_ts,
+                chip_behavior=empty_chip_behavior(),
             )
             if item.get("pool") == "holding"
             else None
@@ -707,6 +720,8 @@ def _analyze_item_core(
             "platforms": sanitized_platforms,
             "avg_7d": avg_7d,
             "snapshot_delta": snapshot_delta,
+            "snapshot_dynamics": snapshot_dynamics,
+            "chip_behavior": empty_chip_behavior(),
             "data_source": data_source,
             "data_insufficient": True,
             "prob_cone": empty_cone,
@@ -769,19 +784,14 @@ def _analyze_item_core(
         fee_cap_cny=fee_cap_cny,
     )
 
-    # 行动语义与距低吸区上沿偏离百分比
+    # 行动语义与距低吸区上沿偏离百分比（先算偏离，待 CRO 核验后再确定最终行动标签）
     buy_high_val = levels.get("buy_high")
     if buy_high_val and float(buy_high_val) > 0.0:
         dist_to_buy_high_pct = round((current_price - float(buy_high_val)) / float(buy_high_val) * 100.0, 2)
         if dist_to_buy_high_pct == 0.0:
             dist_to_buy_high_pct = 0.0
-        if current_price <= float(buy_high_val) * 1.02:
-            action_status = "已入低吸区·可分批建仓"
-        else:
-            action_status = "趋势强势·溢价偏高需挂单等回踩"
     else:
         dist_to_buy_high_pct = None
-        action_status = "观望等信号"
 
     # 7) T+7/T+8 回测 & 双口径 14 天概率锥 & 结构变点检测
     spread_for_bt = float(youpin_spread_pct) if youpin_spread_pct is not None else 2.5
@@ -849,6 +859,36 @@ def _analyze_item_core(
         dimensions["dim_market"] + dimensions["dim_kline"] + dimensions["dim_liquidity"] + dimensions["dim_rr"],
         1,
     )
+    pre_traps = detect_entry_traps(
+        current_price=current_price,
+        calc_points=calc_points,
+        ma_info=ma_base,
+        macd_info=macd_base,
+        pivots=pivots_base,
+        market_snap=market_snap,
+        snapshot_delta=snapshot_delta,
+        broad=broad,
+        backtest_t7=backtest_t7,
+    )
+    grp_key = str(item.get("group_name") or "").strip() or "默认"
+    grp_resonance = (group_resonance_map or {}).get(grp_key) or (group_resonance_map or {}).get("__default__")
+    chip_behavior = analyze_chip_behavior(
+        current_price=current_price,
+        calc_points=calc_points,
+        ma_info=ma_base,
+        boll_info=boll_base,
+        atr_info=atr_base,
+        pivots=pivots_base,
+        changepoints=changepoints,
+        market_snap=market_snap,
+        snapshot_dynamics=snapshot_dynamics,
+        broad=broad,
+        skin_meta=resolved_skin_meta,
+        group_resonance=grp_resonance,
+        nearby_events=nearby_events,
+        entry_traps=pre_traps[0],
+        rsi_val=rsi_val,
+    )
     risk_veto, total_score, signal_tier, signal_label, data_freshness = _evaluate_cro_veto(
         raw_score=raw_score,
         current_price=current_price,
@@ -865,7 +905,29 @@ def _analyze_item_core(
         has_style_snapshot=has_style_snapshot,
         latest_data_ts=latest_data_ts,
         now_ts=now_ts,
+        calc_points=calc_points,
+        macd_info=macd_base,
+        snapshot_delta=snapshot_delta,
+        broad=broad,
+        backtest_t7=backtest_t7,
+        chip_behavior=chip_behavior,
+        precomputed_traps=pre_traps,
     )
+
+    hit_codes = {r.get("code") for r in (risk_veto.get("rules_hit") or [])}
+    if "maker_distribution_risk" in hit_codes:
+        action_status = "疑似高位派发·禁止抄底"
+    elif any(c in ENTRY_TRAP_CODES for c in hit_codes):
+        action_status = "急跌/异动未企稳·暂缓接刀"
+    elif buy_high_val and float(buy_high_val) > 0.0:
+        if current_price <= float(buy_high_val):
+            action_status = "已入低吸区·可分批建仓"
+        elif current_price <= float(buy_high_val) * 1.02:
+            action_status = "逼近低吸上沿·可挂单等待"
+        else:
+            action_status = "趋势强势·溢价偏高需挂单等回踩"
+    else:
+        action_status = "观望等信号"
 
     # 9) Qlib 原始因子（池内截面稍后统一运行）
     factors_raw = compute_raw_factors(
@@ -918,6 +980,7 @@ def _analyze_item_core(
             rsi14=rsi_val,
             macd_hist_series=(macd_base.get("series") or {}).get("hist"),
             lots=item_lots,
+            chip_behavior=chip_behavior,
         )
         if item.get("pool") == "holding"
         else None
@@ -965,6 +1028,8 @@ def _analyze_item_core(
         "platforms": sanitized_platforms,
         "avg_7d": avg_7d,
         "snapshot_delta": snapshot_delta,
+        "snapshot_dynamics": snapshot_dynamics,
+        "chip_behavior": chip_behavior,
         "data_source": data_source,
         "data_insufficient": False,
         "prob_cone": prob_cone,
@@ -1093,6 +1158,111 @@ def _preload_batch_caches(
     return klines_cache, snapshots_cache, meta_batch
 
 
+def _compute_group_resonance(
+    all_rows: List[Dict[str, Any]],
+    klines_cache: Dict[Tuple[str, str], Dict[Tuple[str, str], Dict[str, Any]]],
+    snapshots_cache: Dict[Tuple[str, str], Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """计算观察池与各分组当日涨跌共振统计，区分系统性砸盘与单品独立走弱。"""
+    pool_total = 0
+    pool_down = 0
+    group_stats: Dict[str, Dict[str, int]] = {}
+
+    for row in all_rows:
+        mhn = row["market_hash_name"]
+        style = str(row.get("special_style") or "").strip()
+        grp = str(row.get("group_name") or "").strip() or "默认"
+
+        kline = None
+        for plat in ("YOUPIN", "BUFF", "ALL"):
+            cand = (klines_cache.get((plat, "day")) or {}).get((mhn, style))
+            if cand and cand.get("points"):
+                kline = cand
+                break
+        pts = (kline or {}).get("points") or []
+        if not pts:
+            continue
+
+        snap = snapshots_cache.get((mhn, style)) or {}
+        yp_sell = None
+        for p in snap.get("platforms") or []:
+            if isinstance(p, dict) and str(p.get("platform") or "").upper() == "YOUPIN":
+                yp_sell = p.get("sellPrice")
+                break
+
+        chg_pct: Optional[float] = None
+        if (not style) and yp_sell is not None and float(yp_sell) > 0.0:
+            snap_ts = _parse_ts_seconds(snap.get("captured_at"))
+            last_bar_ts = _parse_ts_seconds(pts[-1].get("timestamp"))
+            prev_c: Optional[float] = None
+            if snap_ts is not None and last_bar_ts is not None and snap_ts > last_bar_ts:
+                snap_d = datetime.fromtimestamp(snap_ts, tz=TZ_CN).strftime("%Y-%m-%d")
+                last_d = datetime.fromtimestamp(last_bar_ts, tz=TZ_CN).strftime("%Y-%m-%d")
+                if snap_d != last_d or (snap_ts - last_bar_ts) > 4 * 3600:
+                    prev_c = float(pts[-1]["close"])
+            if prev_c is None and len(pts) >= 2:
+                prev_c = float(pts[-2]["close"])
+            if prev_c and prev_c > 0:
+                chg_pct = (float(yp_sell) - prev_c) / prev_c * 100.0
+        elif len(pts) >= 2 and float(pts[-2]["close"]) > 0:
+            chg_pct = (float(pts[-1]["close"]) - float(pts[-2]["close"])) / float(pts[-2]["close"]) * 100.0
+
+        if chg_pct is None:
+            continue
+        is_down = chg_pct <= -1.5
+        pool_total += 1
+        if is_down:
+            pool_down += 1
+        gs = group_stats.setdefault(grp, {"total": 0, "down": 0})
+        gs["total"] += 1
+        if is_down:
+            gs["down"] += 1
+
+    pool_down_pct = round(pool_down / pool_total * 100.0, 1) if pool_total > 0 else 0.0
+    out: Dict[str, Dict[str, Any]] = {
+        "__default__": {
+            "group_name": "",
+            "group_total": pool_total,
+            "group_down_count": pool_down,
+            "group_down_pct": pool_down_pct,
+            "pool_total": pool_total,
+            "pool_down_count": pool_down,
+            "pool_down_pct": pool_down_pct,
+        }
+    }
+    for grp, st in group_stats.items():
+        tot = st["total"]
+        dn = st["down"]
+        out[grp] = {
+            "group_name": grp,
+            "group_total": tot,
+            "group_down_count": dn,
+            "group_down_pct": round(dn / tot * 100.0, 1) if tot > 0 else 0.0,
+            "pool_total": pool_total,
+            "pool_down_count": pool_down,
+            "pool_down_pct": pool_down_pct,
+        }
+    return out
+
+
+def _preload_chip_context(
+    db: Database,
+    all_rows: List[Dict[str, Any]],
+    klines_cache: Dict[Tuple[str, str], Dict[Tuple[str, str], Dict[str, Any]]],
+    snapshots_cache: Dict[Tuple[str, str], Dict[str, Any]],
+    now: int,
+) -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
+    """预加载多窗口筹码动态、同组共振统计与近期 ±7 天事件窗口。"""
+    style_pairs = [(r["market_hash_name"], str(r.get("special_style") or "").strip()) for r in all_rows]
+    dynamics_batch = db.get_snapshot_dynamics_batch(style_pairs)
+    group_resonance_map = _compute_group_resonance(all_rows, klines_cache, snapshots_cache)
+    dt_now = datetime.fromtimestamp(int(now), tz=TZ_CN)
+    start_d = (dt_now - timedelta(days=7)).strftime("%Y-%m-%d")
+    end_d = (dt_now + timedelta(days=7)).strftime("%Y-%m-%d")
+    nearby_events = db.list_market_events(start_date=start_d, end_date=end_d)
+    return dynamics_batch, group_resonance_map, nearby_events
+
+
 def analyze_market_snapshot(
     db: Database,
     *,
@@ -1127,6 +1297,9 @@ def analyze_market_snapshot(
 
     all_rows = db.list_watchlist()
     klines_cache, snapshots_cache, meta_batch = _preload_batch_caches(db, all_rows)
+    dynamics_batch, group_resonance_map, nearby_events = _preload_chip_context(
+        db, all_rows, klines_cache, snapshots_cache, now
+    )
     items_breadth = _compute_breadth_from_klines(all_rows, klines_cache, db)
     lots_by_item: Dict[int, List[Dict[str, Any]]] = {}
     for lot_row in db.list_holding_lots(active_only=True):
@@ -1155,6 +1328,9 @@ def analyze_market_snapshot(
             snapshots_cache=snapshots_cache,
             meta_batch=meta_batch,
             lots_by_item=lots_by_item,
+            dynamics_batch=dynamics_batch,
+            group_resonance_map=group_resonance_map,
+            nearby_events=nearby_events,
         )
         if row.get("pool") == "holding":
             holding_items.append(analyzed)
@@ -1306,6 +1482,9 @@ def analyze_single_item(
 
     all_rows = db.list_watchlist()
     klines_cache, snapshots_cache, meta_batch = _preload_batch_caches(db, all_rows)
+    dynamics_batch, group_resonance_map, nearby_events = _preload_chip_context(
+        db, all_rows, klines_cache, snapshots_cache, now
+    )
     items_breadth = _compute_breadth_from_klines(all_rows, klines_cache, db)
 
     broad_index = db.get_broad("index")
@@ -1340,6 +1519,9 @@ def analyze_single_item(
             snapshots_cache=snapshots_cache,
             meta_batch=meta_batch,
             lots_by_item=lots_by_item,
+            dynamics_batch=dynamics_batch,
+            group_resonance_map=group_resonance_map,
+            nearby_events=nearby_events,
         )
         item_res.pop("_calc_meta", None)
         analyzed_pool.append(item_res)

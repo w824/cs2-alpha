@@ -995,6 +995,16 @@ class AlertManager:
                     dedup_window_sec=dedup_win,
                 )
 
+            cb_h = item.get("chip_behavior") or {}
+            if (not bool(item.get("data_insufficient"))) and cb_h.get("behavior_code") == "suspected_distribution":
+                _emit(
+                    item_id,
+                    "holding_maker_distribution",
+                    f"持仓高位派发预警：{label}",
+                    f"筹码博弈触发【疑似庄家派发/跑路】（出货可行性：{cb_h.get('maker_exit_label', '高')}，{cb_h.get('support_absorption_label', '承接偏弱')}）。{cb_h.get('one_line_verdict') or ''}",
+                    dedup_window_sec=12 * 3600,
+                )
+
         # 自动策略信号推送（观察池跌入低吸区 / 触发建议买入信号；按需开启，多条自动合并防轰炸）
         if bool(settings.get("auto_signal_alerts_enabled", False)):
             pending_auto: List[Dict[str, Any]] = []
@@ -1047,14 +1057,28 @@ class AlertManager:
                 cand_brief = ""
 
                 if sig_tier in ("buy", "watch") and buy_high > 0 and cp_val <= buy_high and (stop_loss <= 0 or cp_val > stop_loss):
-                    cand_type = "auto_buy_zone"
-                    cand_win = 12 * 3600
-                    cand_title = f"自动低吸信号：{label}"
-                    cand_detail = (
-                        f"当前现价 ¥{cp_val:.2f} 已进入稳健低吸区间（{zone_txt}），"
-                        f"综合评分 {score:.1f}（{sig_label}），T1 止盈参考 {t1_txt}{t1_net_txt}{sl_txt}。"
-                    )
-                    cand_brief = f"已入低吸区 {zone_txt}，T1 {t1_txt}"
+                    cb_w = item.get("chip_behavior") or {}
+                    if (
+                        cb_w.get("behavior_code") == "healthy_washout"
+                        and cb_w.get("support_absorption") == "strong"
+                    ):
+                        cand_type = "watch_washout_confirmed"
+                        cand_win = 12 * 3600
+                        cand_title = f"洗盘承接确认信号：{label}"
+                        cand_detail = (
+                            f"良性洗盘已现自然承接确认，当前现价 ¥{cp_val:.2f} 位于低吸区（{zone_txt}），"
+                            f"综合评分 {score:.1f}（{sig_label}），T1 止盈参考 {t1_txt}{t1_net_txt}{sl_txt}。"
+                        )
+                        cand_brief = f"洗盘承接确认·低吸区 {zone_txt}，T1 {t1_txt}"
+                    else:
+                        cand_type = "auto_buy_zone"
+                        cand_win = 12 * 3600
+                        cand_title = f"自动低吸信号：{label}"
+                        cand_detail = (
+                            f"当前现价 ¥{cp_val:.2f} 已进入稳健低吸区间（{zone_txt}），"
+                            f"综合评分 {score:.1f}（{sig_label}），T1 止盈参考 {t1_txt}{t1_net_txt}{sl_txt}。"
+                        )
+                        cand_brief = f"已入低吸区 {zone_txt}，T1 {t1_txt}"
                 elif sig_tier == "buy":
                     cand_type = "auto_signal_buy"
                     cand_win = 24 * 3600

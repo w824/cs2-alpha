@@ -17,6 +17,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from cs2_alpha.ai_analyst import (
+    AI_PROVIDER_PRESETS,
+    clear_ai_api_key_in_env,
+    get_ai_api_key,
+    mask_ai_api_key,
+    save_ai_api_key_to_env,
+    sanitize_ai_text,
+    test_ai_connection,
+)
 from cs2_alpha.alerts import is_supported_webhook_url, mask_webhook_url, send_webhook_detailed
 from cs2_alpha.data.csgo_api_metadata import (
     DEFAULT_META_CACHE_PATH,
@@ -188,6 +197,42 @@ def build_admin_routes(ctx: Any) -> List[Route]:
                 raw_key = body["api_key"].strip()
                 if raw_key and not _is_masked_api_key(raw_key, client):
                     client.save_api_key_to_env(raw_key)
+
+            if "ai_provider" in body and body["ai_provider"] is not None:
+                prov = str(body["ai_provider"]).strip().lower()
+                if prov not in AI_PROVIDER_PRESETS:
+                    return 400, f"不支持的 AI 提供方：{prov}"
+                db_updates["ai_provider"] = prov
+
+            if "ai_base_url" in body and body["ai_base_url"] is not None:
+                if not isinstance(body["ai_base_url"], str):
+                    return 400, "字段 ai_base_url 必须是字符串。"
+                clean_ai_url = body["ai_base_url"].strip()
+                if any(ch in clean_ai_url for ch in ("\r", "\n", "\t")):
+                    return 400, "字段 ai_base_url 包含非法控制字符。"
+                if clean_ai_url:
+                    parsed_ai = urlparse(clean_ai_url)
+                    if parsed_ai.scheme.lower() not in ("http", "https") or not parsed_ai.netloc:
+                        return 400, "ai_base_url 必须是合法的 http(s):// 接口地址。"
+                db_updates["ai_base_url"] = clean_ai_url.rstrip("/")
+
+            if "ai_model" in body and body["ai_model"] is not None:
+                if not isinstance(body["ai_model"], str):
+                    return 400, "字段 ai_model 必须是字符串。"
+                db_updates["ai_model"] = body["ai_model"].strip()
+
+            if body.get("clear_ai_api_key") is True:
+                clear_ai_api_key_in_env(client.env_path)
+            elif "ai_api_key" in body and isinstance(body["ai_api_key"], str):
+                raw_ai_key = body["ai_api_key"].strip()
+                saved_ai_mask = mask_ai_api_key(get_ai_api_key(client.env_path))
+                if (
+                    raw_ai_key
+                    and "****" not in raw_ai_key
+                    and set(raw_ai_key) != {"*"}
+                    and (not saved_ai_mask or raw_ai_key != saved_ai_mask)
+                ):
+                    save_ai_api_key_to_env(client.env_path, raw_ai_key)
 
             updated_settings = db.update_settings(db_updates) if db_updates else db.get_settings()
             if env_updates:
@@ -363,6 +408,37 @@ def build_admin_routes(ctx: Any) -> List[Route]:
             return _json_error(status_code, str(res_payload))
         return JSONResponse(res_payload)
 
+    async def test_ai_api(request: Request) -> JSONResponse:
+        """测试 AI 大模型接口连通性（绝不回显明文密钥）。"""
+        body, err_resp = await _read_json_body(request, allow_empty=True)
+        if err_resp or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        raw_key_arg: Optional[str] = None
+        if isinstance(body.get("ai_api_key"), str):
+            cand = body["ai_api_key"].strip()
+            if cand and "****" not in cand and set(cand) != {"*"}:
+                raw_key_arg = cand
+
+        def _run() -> Dict[str, Any]:
+            db, client, _alerts = ctx.ensure_initialized()
+            settings = db.get_settings()
+            res = test_ai_connection(
+                settings,
+                client.env_path,
+                override_api_key=raw_key_arg,
+                override_provider=str(body["ai_provider"]).strip() if body.get("ai_provider") is not None else None,
+                override_base_url=str(body["ai_base_url"]).strip() if body.get("ai_base_url") is not None else None,
+                override_model=str(body["ai_model"]).strip() if body.get("ai_model") is not None else None,
+            )
+            res["message"] = _sanitize_secret_text(
+                sanitize_ai_text(str(res.get("message") or ""), raw_key_arg or ""),
+                client,
+            )
+            return res
+
+        return JSONResponse(await asyncio.to_thread(_run))
+
     async def get_quota_api(request: Request) -> JSONResponse:
         raw_days = request.query_params.get("days")
         days = 7
@@ -493,6 +569,7 @@ def build_admin_routes(ctx: Any) -> List[Route]:
         Route("/api/alerts/read", endpoint=mark_alerts_read, methods=["POST"]),
         Route("/api/alerts/test_webhook", endpoint=test_webhook, methods=["POST"]),
         Route("/api/alerts/send-digest", endpoint=send_scheduler_digest_now, methods=["POST"]),
+        Route("/api/ai/test", endpoint=test_ai_api, methods=["POST"]),
         Route("/api/quota", endpoint=get_quota_api, methods=["GET"]),
         Route("/api/admin/backup", endpoint=export_backup_api, methods=["GET"]),
         Route("/api/admin/restore", endpoint=restore_backup_api, methods=["POST"]),

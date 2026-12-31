@@ -23,6 +23,280 @@ import {
 import { apiFetch, cancelPendingChartSettingSync, showToast } from "./api.js";
 import { buildEventMarkLines } from "./events_calendar.js";
 
+export const AI_PROVIDER_PRESETS = {
+  agy_cli: { base_url: "", model: "gemini-4-hydrogen-medium" },
+  deepseek: { base_url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+  qwen: { base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+  siliconflow: { base_url: "https://api.siliconflow.cn/v1", model: "deepseek-ai/DeepSeek-V3" },
+  gemini: { base_url: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash" },
+  openai: { base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+  ollama: { base_url: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" },
+  custom: { base_url: "", model: "" },
+};
+
+export function renderAiReviewEmpty(msg = null) {
+  const bodyEl = $("ai-review-body");
+  const badgeEl = $("ai-review-model-badge");
+  state.lastAiPromptText = "";
+  if (badgeEl) badgeEl.textContent = "待研判";
+  if (!bodyEl) return;
+  const text =
+    msg ||
+    "点击「AI 研判」，结合近 15 根 K 线实体/上下影、大盘、求购趋势与持仓锁仓状态给出实盘判定（支持无 Key 离线深度版与大模型实时版）。";
+  bodyEl.innerHTML = `<div class="ai-review-empty">${escapeHtml(text)}</div>`;
+}
+
+export function renderAiReviewCard(data) {
+  const bodyEl = $("ai-review-body");
+  const badgeEl = $("ai-review-model-badge");
+  if (!bodyEl) return;
+  if (!data || !data.review) {
+    renderAiReviewEmpty();
+    return;
+  }
+
+  state.lastAiPromptText = String(data.prompt_text || "");
+  const r = data.review || {};
+  const bias = ["bullish", "wait", "bearish", "neutral"].includes(r.action_bias) ? r.action_bias : "wait";
+  const conf = Number.isFinite(Number(r.confidence)) ? Number(r.confidence) : 60;
+  const isOffline = data.mode === "offline_rules" || data.provider === "local_rules";
+  if (badgeEl) {
+    badgeEl.textContent = isOffline ? "离线规则深度版" : `${data.provider || "LLM"} · ${data.model || ""}`;
+  }
+
+  const timeTxt = data.created_at ? fmtTs(data.created_at) : "刚刚";
+  const riskItems = Array.isArray(r.trap_or_risk_points) ? r.trap_or_risk_points : [];
+  const waitItems = Array.isArray(r.wait_for_conditions) ? r.wait_for_conditions : [];
+  const needKeyTip = data.needs_api_key
+    ? '<div class="ai-review-tip">当前未配置外部 AI Key，已自动输出离线深度研判；也可点「复制Prompt」或到设置填写 Key 启用大模型。</div>'
+    : "";
+  const perspectivesHtml =
+    r.maker_perspective || r.retail_perspective
+      ? `<div class="ai-perspectives-grid">
+          <div class="ai-perspective-col ai-perspective-maker">
+            <div class="ai-review-block-title">庄家视角推演</div>
+            <p>${escapeHtml(r.maker_perspective || "--")}</p>
+          </div>
+          <div class="ai-perspective-col ai-perspective-retail">
+            <div class="ai-review-block-title">散户视角推演</div>
+            <p>${escapeHtml(r.retail_perspective || "--")}</p>
+          </div>
+        </div>`
+      : "";
+  const intelCheckHtml = r.intel_crosscheck
+    ? `<div class="ai-intel-check-box"><b>盘外情报交叉核验：</b>${escapeHtml(r.intel_crosscheck)}</div>`
+    : "";
+
+  bodyEl.innerHTML = `
+    <div class="ai-review-verdict-row">
+      <span class="ai-verdict-pill ai-bias-${escapeHtml(bias)}">${escapeHtml(r.verdict_tag || "待观察")}</span>
+      <span class="ai-review-meta mono">置信度 ${conf}% · ${escapeHtml(timeTxt)}</span>
+    </div>
+    <div class="ai-review-summary">${escapeHtml(r.summary || "")}</div>
+    ${perspectivesHtml}
+    ${intelCheckHtml}
+    <div class="ai-review-block">
+      <div class="ai-review-block-title">K 线与供需诊断</div>
+      <p>${escapeHtml(r.kline_diagnosis || "")}</p>
+      <p style="margin-top:3px;color:var(--text-secondary);">${escapeHtml(r.supply_demand_diagnosis || "")}</p>
+    </div>
+    <div class="ai-review-block">
+      <div class="ai-review-block-title">陷阱与风险排查</div>
+      <ul>${riskItems.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>
+    </div>
+    <div class="ai-review-block">
+      <div class="ai-review-block-title">执行剧本与右侧企稳条件</div>
+      <p>${escapeHtml(r.execution_plan || "")}</p>
+      ${waitItems.length ? `<ul style="margin-top:4px;">${waitItems.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}
+    </div>
+    ${r.holding_advice ? `<div class="ai-review-holding-box"><b>持仓/建仓应对：</b>${escapeHtml(r.holding_advice)}</div>` : ""}
+    ${needKeyTip}
+  `;
+}
+
+export async function loadCachedAiReview(itemId) {
+  if (!itemId) {
+    renderAiReviewEmpty();
+    return;
+  }
+  try {
+    const res = await apiFetch(`/api/items/${itemId}/ai-review`);
+    if (state.selectedItemId !== itemId) return;
+    if (res && res.has_review && res.review) {
+      renderAiReviewCard(res);
+    } else {
+      renderAiReviewEmpty();
+    }
+  } catch (_err) {
+    if (state.selectedItemId === itemId) renderAiReviewEmpty();
+  }
+}
+
+export async function handleRunAiReview({ scrollToCard = false } = {}) {
+  const itemId = state.selectedItemId;
+  if (!itemId) {
+    showToast("请先选择一款饰品后再发起 AI 研判。", "warn");
+    return;
+  }
+  const heroBtn = $("btn-ai-analyze");
+  const cardBtn = $("btn-ai-run-card");
+  if (heroBtn) {
+    heroBtn.disabled = true;
+    heroBtn.textContent = "研判中...";
+  }
+  if (cardBtn) {
+    cardBtn.disabled = true;
+    cardBtn.textContent = "研判中...";
+  }
+  if (scrollToCard) {
+    $("ai-review-card")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  const extIntel = ($("ai-external-intel")?.value || "").trim();
+  const reqBody = { mode: "auto", horizon: state.horizon || "swing" };
+  if (extIntel) reqBody.external_intel = extIntel;
+  try {
+    const res = await apiFetch(`/api/items/${itemId}/ai-review`, {
+      method: "POST",
+      body: reqBody,
+      timeoutMs: 95000,
+    });
+    if (!res.ok) {
+      if (res.prompt_text) state.lastAiPromptText = String(res.prompt_text);
+      showToast(res.error || "AI 研判失败，请检查设置或重试。", "error", 5000);
+      return;
+    }
+    renderAiReviewCard(res);
+    showToast(
+      res.mode === "offline_rules" ? "已生成多维离线深度研判（支持配置 AI Key 启用大模型）" : "AI 深度研判已完成！",
+      "success"
+    );
+  } catch (err) {
+    showToast(`AI 研判失败：${err.message}`, "error");
+  } finally {
+    if (heroBtn) {
+      heroBtn.disabled = !state.selectedItemId;
+      heroBtn.textContent = "AI 研判";
+    }
+    if (cardBtn) {
+      cardBtn.disabled = !state.selectedItemId;
+      cardBtn.textContent = "立即研判";
+    }
+  }
+}
+
+export async function handleCopyAiPrompt() {
+  const extIntel = ($("ai-external-intel")?.value || "").trim();
+  let promptText = extIntel ? "" : state.lastAiPromptText || "";
+  if (!promptText && state.selectedItemId) {
+    try {
+      const reqBody = { mode: "offline", horizon: state.horizon || "swing" };
+      if (extIntel) reqBody.external_intel = extIntel;
+      const res = await apiFetch(`/api/items/${state.selectedItemId}/ai-review`, {
+        method: "POST",
+        body: reqBody,
+      });
+      if (res && res.ok) {
+        renderAiReviewCard(res);
+        promptText = String(res.prompt_text || "");
+      }
+    } catch (_err) {
+      promptText = "";
+    }
+  }
+  if (!promptText) {
+    showToast("请先选择饰品后再复制分析 Prompt。", "warn");
+    return;
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(promptText);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = promptText;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast("已复制完整 K 线/盘口/持仓上下文 Prompt 到剪贴板！", "success");
+  } catch (err) {
+    showToast(`复制失败：${err.message}`, "warn");
+  }
+}
+
+export function applyAiProviderPreset(provider) {
+  const preset = AI_PROVIDER_PRESETS[String(provider || "").toLowerCase()];
+  if (!preset) return;
+  if ($("settings-ai-base-url") && preset.base_url !== undefined && provider !== "custom") {
+    $("settings-ai-base-url").value = preset.base_url;
+  }
+  if ($("settings-ai-model") && preset.model !== undefined && provider !== "custom") {
+    $("settings-ai-model").value = preset.model;
+  }
+}
+
+function updateAiKeyStatusDisplay(hasAiKey, maskedAiKey) {
+  const statusEl = $("settings-ai-key-status");
+  const inputEl = $("settings-ai-api-key");
+  const clearBtn = $("btn-clear-ai-key");
+  state.settingsHasAiKey = Boolean(hasAiKey);
+  state.settingsMaskedAiKey = maskedAiKey || "";
+  state.settingsClearAiKeyRequested = false;
+
+  if (statusEl) {
+    if (hasAiKey) {
+      statusEl.textContent = `当前状态：已配置 (${maskedAiKey || "****"}) · 留空保存将保留原密钥`;
+      statusEl.className = "key-status-line mono";
+    } else {
+      statusEl.textContent = "当前状态：未配置 AI Key（默认走本地多维规则研判，可随时填入启用大模型）";
+      statusEl.className = "hint-text mono";
+    }
+  }
+  if (inputEl) {
+    inputEl.value = "";
+    inputEl.placeholder = hasAiKey
+      ? `已配置 (${maskedAiKey || "****"})，留空保留原密钥`
+      : "输入 AI API Key（本地 Ollama 可留空）";
+  }
+  if (clearBtn) {
+    clearBtn.classList.toggle("hidden", !hasAiKey);
+  }
+}
+
+export async function handleTestAiConnection() {
+  const btn = $("btn-test-ai");
+  const resEl = $("settings-ai-test-result");
+  if (!btn || !resEl) return;
+
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = "检测中...";
+  resEl.classList.add("hidden");
+
+  try {
+    const body = {
+      ai_provider: $("settings-ai-provider")?.value || "deepseek",
+      ai_base_url: $("settings-ai-base-url")?.value.trim() || "",
+      ai_model: $("settings-ai-model")?.value.trim() || "",
+    };
+    const rawKey = $("settings-ai-api-key")?.value.trim() || "";
+    if (rawKey && !rawKey.includes("****")) {
+      body.ai_api_key = rawKey;
+    }
+    const res = await apiFetch("/api/ai/test", { method: "POST", body, timeoutMs: 45000 });
+    resEl.classList.remove("hidden");
+    resEl.className = res.ok ? "webhook-test-result ok" : "webhook-test-result fail";
+    resEl.textContent = res.message || (res.ok ? "连接成功" : "连接失败");
+  } catch (err) {
+    resEl.classList.remove("hidden");
+    resEl.className = "webhook-test-result fail";
+    resEl.textContent = `检测异常：${err.message}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
 export function syncToolbarFromSettings() {
   const bollChk = $("chk-show-boll");
   const coneChk = $("chk-show-cone");
@@ -813,6 +1087,7 @@ export function renderQuotaDashboardInSettings(q) {
 export async function openSettingsModal({ onSyncDesktopNotifyUi } = {}) {
   $("settings-error-msg").classList.add("hidden");
   $("settings-webhook-test-result")?.classList.add("hidden");
+  $("settings-ai-test-result")?.classList.add("hidden");
   if ($("settings-meta-sync-result")) $("settings-meta-sync-result").textContent = "";
   if ($("settings-restore-result")) $("settings-restore-result").textContent = "";
 
@@ -871,6 +1146,17 @@ export async function openSettingsModal({ onSyncDesktopNotifyUi } = {}) {
     if ($("settings-alert-sound")) {
       $("settings-alert-sound").checked = cfg.alert_sound_enabled !== false;
     }
+
+    if ($("settings-ai-provider")) {
+      $("settings-ai-provider").value = cfg.ai_provider || "deepseek";
+    }
+    if ($("settings-ai-base-url")) {
+      $("settings-ai-base-url").value = cfg.ai_base_url || "";
+    }
+    if ($("settings-ai-model")) {
+      $("settings-ai-model").value = cfg.ai_model || "";
+    }
+    updateAiKeyStatusDisplay(Boolean(cfg.has_ai_api_key), cfg.masked_ai_api_key || "");
 
     if (typeof onSyncDesktopNotifyUi === "function") {
       onSyncDesktopNotifyUi();
@@ -1112,7 +1398,17 @@ export async function handleSaveSettings({ onReloadDashboard, onSyncHorizonButto
     quota_auto_downgrade: Boolean($("settings-quota-auto-downgrade")?.checked ?? true),
     show_market_events: Boolean($("settings-show-events")?.checked ?? true),
     alert_sound_enabled: Boolean($("settings-alert-sound")?.checked ?? true),
+    ai_provider: $("settings-ai-provider")?.value || "deepseek",
+    ai_base_url: $("settings-ai-base-url")?.value.trim() || "",
+    ai_model: $("settings-ai-model")?.value.trim() || "",
   };
+
+  const rawAiKeyInput = $("settings-ai-api-key")?.value.trim() || "";
+  if (state.settingsClearAiKeyRequested) {
+    payload.clear_ai_api_key = true;
+  } else if (rawAiKeyInput && !rawAiKeyInput.includes("****")) {
+    payload.ai_api_key = rawAiKeyInput;
+  }
 
   // 脱敏保护：留空或输入含 **** 掩码时绝不覆盖原 Webhook；仅输入新 URL 或显式点击清除时才提交
   const rawHookInput = $("settings-webhook-url").value.trim();
